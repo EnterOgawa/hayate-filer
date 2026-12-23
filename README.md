@@ -1,5 +1,9 @@
 # HayateFiler
 
+<p align="center">
+	<img src="https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/HayateFiler.png" width="96" height="96" alt="HayateFilerのアイコン">
+</p>
+
 ファイルを探す。中身を見る。ちょっと直す。
 
 HayateFilerは、フォルダを並べて作業できるWindows用ファイラーです。写真をまとめてNASへ[高速コピー](#fast-copy)しながら、別のタブで資料を探したり、PDFを開いたりできます。よく使うフォルダの組み合わせは[作業セット](#worksets)に保存して、次回もすぐに呼び出せます。
