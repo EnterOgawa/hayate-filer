@@ -1,7 +1,7 @@
 # HayateFiler
 
 <p align="center">
-	<img src="https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/HayateFiler.png" width="96" height="96" alt="HayateFilerのアイコン">
+	<img src="https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/HayateFiler.png" width="96" height="96" alt="HayateFilerのアイコン">
 </p>
 
 ファイルを探す。中身を見る。ちょっと直す。
@@ -87,7 +87,7 @@ HayateFilerは、フォルダを並べて作業できるWindows用ファイラ�
 
 たとえば、展示会の資料を準備するとき。上に「会場案内」、下に「配布用」を開けば、配布用のフォルダにどの資料がそろっているかを見ながらコピーできます。
 
-![上に会場案内、下に配布用フォルダを開いたHayateFiler。左にはフォルダツリー](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/main.png)
+![上に会場案内、下に配布用フォルダを開いたHayateFiler。左にはフォルダツリー](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/main.png)
 
 画面例にはサンプルデータを使っています。一部は以前のバージョンの画面です。
 
@@ -153,7 +153,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 **ひとつのフォルダにすぐ戻りたい**ときは、お気に入りに追加しましょう。`Ctrl+D` または一覧の余白を右クリックして「お気に入りに追加」を選びます。登録したフォルダは `Ctrl+B` で一覧から選べます。「お気に入りの管理」では、フォルダをドラッグして別のグループへ移せます。
 
-![制作グループに制作資料、撮影写真、バックアップを登録したお気に入りの管理画面](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/favorites.png)
+![制作グループに制作資料、撮影写真、バックアップを登録したお気に入りの管理画面](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/favorites.png)
 
 **複数のフォルダを配置ごと呼び出したい**ときは、作業セットが便利です。
 
@@ -171,7 +171,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 探したいフォルダで「ファイル」→「検索と容量分析」を選ぶか、`Ctrl+F` を押すと、下の階層も含めて集計が始まります。集計中でも検索ワードを入力できます。
 
-![春の展示会フォルダで「会場」を検索。左に一致した8件、右に全38件を容量順に表示](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/search.png)
+![春の展示会フォルダで「会場」を検索。左に一致した8件、右に全38件を容量順に表示](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/search.png)
 
 - **左は検索結果**。「会場」と入力すると、「会場マップ.pdf」や「会場下見.txt」がどのフォルダにあるか分かります。結果からコピーや削除もできます。
 - **右は容量の大きい順**。検索ワードで絞り込まれないので、同じ画面でフォルダ全体の使用状況を確認できます。例では「広報」が9.7 MiBで最も大きいフォルダです。
@@ -184,7 +184,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 1件だけ選んで `R` を押すと、その場で名前を変更できます。複数選んで `R` を押すと、変更前と変更後を並べたプレビューが開きます。
 
-![写真6枚を撮影_001.jpgから撮影_006.jpgまでの連番に変更するプレビュー](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/rename.png)
+![写真6枚を撮影_001.jpgから撮影_006.jpgまでの連番に変更するプレビュー](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/rename.png)
 
 写真を `撮影_001.jpg` から順に並べるには、「連番で置き換え」を選び、「前に追加」に `撮影_`、開始番号に `1`、桁数に `3` を指定します。名前を変えたくない写真はチェックを外し、「変更後」を見てから実行します。
 
@@ -200,7 +200,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 中のPDFや画像はダブルクリックまたは Enter で開けます。選んだファイルだけを一時的に取り出すので、展開先を指定する必要はありません。変更を残すときは書庫の外に別名で保存してください。
 
-![展示会資料.zipの中にある配布用と会場案内のフォルダを展開したツリー](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/archive.png)
+![展示会資料.zipの中にある配布用と会場案内のフォルダを展開したツリー](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/archive.png)
 
 「会場マップ.pdf」だけ欲しいときは、ツリーで選んで `Ctrl+C`。この画面を開いたまま、ファイラーで保存先を開いて `Ctrl+V` で貼り付けられます。
 
@@ -219,7 +219,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 比較画面が開くと登録は消えます。途中でやめるときは、一覧の空欄を右クリックして「比較キューをクリア」を選びます。
 
-![撮影データの運用メモを左右に並べ、画像サイズと保存形式の変更を文字単位で色分けした比較画面](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/compare.png)
+![撮影データの運用メモを左右に並べ、画像サイズと保存形式の変更を文字単位で色分けした比較画面](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/compare.png)
 
 たとえば「長辺1200 px」が「長辺1600 px」に変わった場合、行全体に加えて**異なる文字**も色付きで表示されます。「差分のみ」で絞り込み、`F7` と `F8` で前後の違いに移動できます。
 
@@ -235,7 +235,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 ファイルを選んで `E` を押すと、テキストエディターが開きます。**2件を選んで `E`** を押すと、左右に並べて同時にスクロールしながら編集できます。別々のウィンドウで開くときは、1件ずつ選んで `E` を押してください。
 
-![Rustのコードを構文に応じて色分けしたエディター。行番号とルーラー、下部にF1からF10のボタン](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/editor.png)
+![Rustのコードを構文に応じて色分けしたエディター。行番号とルーラー、下部にF1からF10のボタン](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/editor.png)
 
 - **検索と置換**　単語をダブルクリックして `Ctrl+F` を押すと、その単語が検索欄に入ります。複数の検索語を色分けし、検索欄の一覧からもう一度探したい語を選べます。
 - **列をそろえて編集**　`F6` でBOX選択をオンにし、矢印キーで四角く選びます。ログから時刻の列だけをコピーするときに便利です。
@@ -264,7 +264,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 ファイルを選んで `B` を押します。左にアドレス、中央に16進数、右に文字として読める部分が並びます。
 
-![WAVファイルの先頭を開き、16進数の52 49 46 46と右側のRIFFを見比べた画面](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/hex.png)
+![WAVファイルの先頭を開き、16進数の52 49 46 46と右側のRIFFを見比べた画面](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/hex.png)
 
 例では、WAVファイルの先頭4バイト `52 49 46 46` が右側で `RIFF` と読めます。`Ctrl+G` で指定位置へ移動できます。アドレスは通常は16進数、`0d` を付けると10進数です。
 
@@ -276,7 +276,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 サイトの `index.html` または `index.htm` を開くと、そのフォルダを起点にHTMLエディターが開きます。左上はフォルダ内のファイル、左下はページ同士のリンクをたどったサイト構造です。
 
-![展示会トップページをPC幅で編集中。左のサイト構造からプログラムと会場案内を開ける](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/html.png)
+![展示会トップページをPC幅で編集中。左のサイト構造からプログラムと会場案内を開ける](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/html.png)
 
 - **デザイン**　表示された見出しや本文を直接編集できます。文字色の変更やリンク・画像・表の挿入もできます。
 - **分割**　ページの文章をクリックすると、対応するHTMLがソース側に表示されます。青い帯が該当行の目印です。
@@ -306,7 +306,7 @@ USB メモリなどを接続すると、ドライブバーと左のツリーに�
 
 `.md` ファイルを開くと、見出し、表、箇条書き、対応する数式を整形して表示します。たとえば、テキストで書いた展示会の予定表が次のように読めます。
 
-![展示会の案内をMarkdownで表示。時間・プログラム・場所の表と、来場者数を集計する数式](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/markdown.png)
+![展示会の案内をMarkdownで表示。時間・プログラム・場所の表と、来場者数を集計する数式](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/markdown.png)
 
 原稿を直したいときは下部の「編集」、保存した内容を読み直すときは `F5`。配布用の資料にしたいときは「PDFに保存」を選びます。
 
@@ -318,7 +318,7 @@ PDF出力には Windows の「Microsoft Print to PDF」が必要です。保存�
 
 PDFを開くと、文字を選択して `Ctrl+C` でコピーしたり、`Ctrl+P` で印刷したりできます。案内状の日時などを直したいときは「本文編集」を選びます。
 
-![展示会の案内PDFを編集中。左の本文一覧で選択したタイトルが右の用紙上でも選択された状態](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/pdf.png)
+![展示会の案内PDFを編集中。左の本文一覧で選択したタイトルが右の用紙上でも選択された状態](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/pdf.png)
 
 1. 変更したい本文をダブルクリックします。左の一覧からも編集する箇所を選べます。
 2. 文字を入力し、サイズや太字、色を調整します。「文字追加」で置いた文字は、ドラッグや矢印キーで位置を微調整できます。
@@ -341,7 +341,7 @@ PDFを開くと、文字を選択して `Ctrl+C` でコピーしたり、`Ctrl+P
 
 画像を2枚以上選択し、右クリックの「サムネイル表示」を選ぶと、縮小画像とファイル名がカード状に並びます。似た名前の画像から、使いたい1枚を探すときに便利です。
 
-![朝焼けから夜空まで6枚の風景イラストを並べたサムネイル表示](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/gallery.png)
+![朝焼けから夜空まで6枚の風景イラストを並べたサムネイル表示](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/gallery.png)
 
 画像、サムネイル一覧、PDF、Markdown、HTML、バイナリエディター、動画、音声、スクリーンショット編集は、それぞれ前回閉じたときのウィンドウサイズと最大化状態で開きます。
 
@@ -361,7 +361,7 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 | `Ctrl+Print Screen` | 範囲をドラッグして指定。右下の拡大鏡を見ながら矢印キーで終点を1ピクセルずつ調整できます。 |
 | `Ctrl+Shift+Print Screen` | ウィンドウやボタンなど、画面上の部品を選んで撮影します。 |
 
-![スクリーンショット編集画面で赤い連番と矢印、黄色い吹き出しを追加した例](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/capture.png)
+![スクリーンショット編集画面で赤い連番と矢印、黄色い吹き出しを追加した例](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/capture.png)
 
 「編集」を押して、クリックする順に番号を置き、矢印や吹き出しで補足しましょう。吹き出しから複数の場所を指したり、連番の開始番号を途中で変えたりできます。
 
@@ -379,7 +379,7 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 
 更新したWebページを送るなら、まずファイラーでサイトのフォルダを開きます。ファイルまたは一覧の余白を右クリックして「リモート接続」→「FTP / SFTP 転送」を開くと、そのフォルダが左側に表示されます。
 
-![転送画面。左はローカルの公開サイト、右はテストサーバー。下に転送待ちの一覧](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/ftp.png)
+![転送画面。左はローカルの公開サイト、右はテストサーバー。下に転送待ちの一覧](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/ftp.png)
 
 1. 「サイトマネージャー」で接続先を登録するか、ホストとユーザー名などを入力して接続します。FTPSのほか、パスワードや秘密鍵を使うSFTPにも対応しています。
 2. 左右それぞれで `Enter` を押すとフォルダに入り、`Backspace` で上に戻ります。`F5` で一覧を更新できます。
@@ -416,7 +416,7 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 
 「作業セット」が呼び出すのは画面の配置です。**同期セットは実際のファイルを変更します。** たとえば、制作フォルダの内容を別のドライブに同じ構成でそろえたいときに使います。
 
-![同期前の差分一覧。企画書を追加し、議事録を更新し、旧版メモを削除する例](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/sync.png)
+![同期前の差分一覧。企画書を追加し、議事録を更新し、旧版メモを削除する例](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/sync.png)
 
 1. ツールバーの「同期セット」で「＋」を押し、名前を入力します。
 2. 同期元と同期先を指定して「ペアを追加」を押します。複数組をまとめることもできます。「OK」で登録します。
@@ -445,7 +445,7 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 
 「表示」メニューまたはツールバーの月のアイコンでダークモードに切り替えられます。下の画像は、最初の「会場案内」と「配布用」を並べた画面をダークモードにしたものです。
 
-![分割したファイル一覧と左のフォルダツリーをダークモードで表示](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/dark.png)
+![分割したファイル一覧と左のフォルダツリーをダークモードで表示](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/dark.png)
 
 - **設定**　フォントサイズや一覧の表示上限を変更できます。初期値は20,000件で、最大1,000,000件まで指定できます。
 - **ショートカットキー**　変更したい操作の右側をクリックし、使いたいキーの組み合わせを押して「OK」で確定します。割り当て済みの欄で `Delete` を押すと解除、空欄で押すと `Delete` 自体を割り当てます。「初期設定に戻す」で標準の割り当てに戻せます。
@@ -478,7 +478,7 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 3. 不要な項目は選んで `Del` で外します。すべて外すときは `Ctrl+A` → `Del` です。元のファイルは残ります。
 4. 右上のアイコンから **ZIP作成・FTP送信・PDF結合** を選びます。PDFだけを2件以上集めた場合は、結合する順番も調整できます。
 
-![4つのフォルダからPDFを集めたファイルバスケット。右上のアイコンは左からZIP作成、FTP送信、PDF結合](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/basket.png)
+![4つのフォルダからPDFを集めたファイルバスケット。右上のアイコンは左からZIP作成、FTP送信、PDF結合](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/basket.png)
 
 ツールバーのかごアイコンからも開けます。コピーは `Ctrl+C`、切り取りは `Ctrl+X` です。これらの操作は**バスケットの全件**が対象です。登録内容はアプリを終了すると消えます。
 
@@ -492,7 +492,7 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 
 マウスで操作するときは、**「ツール」→「戻る」または「進む」** を選びます。
 
-![「ツール」メニューで「戻る」を選んだ状態。その下に「進む」とそれぞれのショートカットが表示されます](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/navigation-history.png)
+![「ツール」メニューで「戻る」を選んだ状態。その下に「進む」とそれぞれのショートカットが表示されます](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/navigation-history.png)
 
 「ツール」メニューからも「戻る」「進む」を選べます。ロック中のタブでは両方が無効になります。
 
@@ -514,7 +514,7 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 
 下の例では「交通アクセス（配布版）.pdf」と「交通アクセス.pdf」の**「組」欄がどちらも1**です。名前は違っても、内容は同じだと分かります。
 
-![「春の展示会」でPDFを検索し、印刷用と配布用のフォルダから同じ内容のファイルを6組検出した画面](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/duplicates.png)
+![「春の展示会」でPDFを検索し、印刷用と配布用のフォルダから同じ内容のファイルを6組検出した画面](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/duplicates.png)
 
 [検索と容量分析](#search)とタブを切り替えても、それぞれの条件と結果は残ります。どちらのタブからも `Shift+→` で選んだ項目を[ファイルバスケット](#basket)に追加できます。
 
@@ -532,7 +532,7 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 
 履歴画面の下部で、次に「元に戻す」を押すとどのファイルがどう変わるかを確認できます。
 
-![3件の改名履歴。下部の「元に戻す」欄には、会場マップ.pdfを改名前の会場マップ（配布版）.pdfに戻す操作が表示されています](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/operation-history.png)
+![3件の改名履歴。下部の「元に戻す」欄には、会場マップ.pdfを改名前の会場マップ（配布版）.pdfに戻す操作が表示されています](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/operation-history.png)
 
 [↑ 機能一覧に戻る](#機能一覧)
 
@@ -567,17 +567,17 @@ HayateFilerを起動しておけば、ほかのアプリを操作中でも撮影
 
 書き出し時に決めた**バックアップ専用のパスワード**を入力します。接続先ごとのパスワードを入力する必要はありません。
 
-![暗号化した設定ファイルを開くと表示される、バックアップのパスワード入力画面](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/backup-unlock.png)
+![暗号化した設定ファイルを開くと表示される、バックアップのパスワード入力画面](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/backup-unlock.png)
 
 次の画面で「OK」を押すと、通常終了時に設定と **FTP・FTPS・SFTP・SSHの登録先、保存済みパスワード、パスフレーズが一式置き換わります**。移行先にしかない登録は残りません。残しておきたい登録がある場合は「キャンセル」を押し、移行先の設定も暗号化して別のファイルに保存しておきましょう。
 
-![暗号化版のインポート確認画面。終了時にFTP・SSHの登録先と保存済みパスワードを置き換えると表示されます](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/backup-replace.png)
+![暗号化版のインポート確認画面。終了時にFTP・SSHの登録先と保存済みパスワードを置き換えると表示されます](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/backup-replace.png)
 
 **通常のバックアップ・以前のバージョンで書き出した設定の場合**
 
 パスワードの入力は不要です。「FTP 接続情報は変更しません」と表示され、移行先のFTP・SSHの登録先と保存済みパスワードはそのまま残ります。
 
-![通常版のインポート確認画面。FTP接続情報は変更しないと表示されます](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/settings-backup.png)
+![通常版のインポート確認画面。FTP接続情報は変更しないと表示されます](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/settings-backup.png)
 
 **どちらの場合も**、確認画面で「OK」を押したら、HayateFilerを通常どおり終了して起動し直してください。次回の起動時に設定が反映されます。
 
@@ -603,7 +603,7 @@ SSHの秘密鍵はファイルの場所だけを記録します。鍵ファイ�
 
 下の例では、青い「案内資料」をダブルクリックしてフォルダを移動しています。ファイルを送る前に、端末下部の**「ドロップ送信先」**も確認しておくと安心です。
 
-![架空のサーバーで「案内資料」に移動したSSHターミナル。画面下部のドロップ送信先も「案内資料」に変わっています](https://github.com/EnterOgawa/hayate-filer/releases/download/v1.0.0/ssh-terminal.png)
+![架空のサーバーで「案内資料」に移動したSSHターミナル。画面下部のドロップ送信先も「案内資料」に変わっています](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/ssh-terminal.png)
 
 | やりたいこと | 操作 |
 | --- | --- |
