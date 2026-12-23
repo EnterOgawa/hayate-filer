@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: live.rs
- * - 概要: 表示フォルダの変更通知から一覧の該当行だけを更新。
- * - バージョン: 01.01.00
+ * - 概要: 表示フォルダの変更通知から一覧の該当行だけを更新
+ * - バージョン: 01.01.01
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -34,28 +34,28 @@ use std::{
 type Batch = (PathBuf, Option<Vec<OsString>>);
 type Changes = Vec<(OsString, Option<Entry>)>;
 
-/// 通知受信と、同時に一件だけ実行する属性照会を管理します。
+/// 通知受信と、同時に一件だけ実行する属性照会を管理します
 pub(in crate::win32) struct Live {
-	/// 表示中のローカルフォルダの通知元。
+	/// 表示中のローカルフォルダの通知元
 	watch: Watch,
-	/// 入力中や操作中はフォルダ別に保留します。
+	/// 入力中や操作中はフォルダ別に保留します
 	queue: VecDeque<Batch>,
-	/// 終了を待たずに回収する照会。
+	/// 終了を待たずに回収する照会
 	job: Option<Job>,
 }
-/// 照会開始後の表示変更を検出するため、一覧の弱参照だけを保持します。
+/// 照会開始後の表示変更を検出するため、一覧の弱参照だけを保持します
 struct Job {
-	/// 再照会に使う通知。
+	/// 再照会に使う通知
 	batch: Batch,
-	/// 照会開始時の対象一覧。
+	/// 照会開始時の対象一覧
 	targets: Vec<Weak<Vec<Entry>>>,
-	/// 通知欠落時だけ全項目を返すワーカー。
+	/// 通知欠落時だけ全項目を返すワーカー
 	handle: JoinHandle<io::Result<Changes>>,
 }
 
 impl Live {
 	//------------------------------------------------------------------------------
-	/** UI スレッドで空の監視状態を作成します。 */
+	/** UI スレッドで空の監視状態を作成します */
 	//------------------------------------------------------------------------------
 	pub(in crate::win32) fn new() -> Self {
 		Self {
@@ -66,7 +66,7 @@ impl Live {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 同じフォルダの通知をまとめ、保留上限を超えたら一度だけ再照合します。 */
+	/** 同じフォルダの通知をまとめ、保留上限を超えたら一度だけ再照合します */
 	//------------------------------------------------------------------------------
 	fn push(&mut self, (path, names): Batch) {
 		// 同じパスの未反映通知をまとめて再照会を減らす
@@ -81,7 +81,7 @@ impl Live {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI タイマーから呼び、ファイル操作や名前入力の間は反映を延期します。照会失敗時は元の一覧を残し、表示更新の失敗だけを返します。 */
+	/** UI タイマーから呼び、ファイル操作や名前入力の間は反映を延期します。照会失敗時は元の一覧を残し、表示更新の失敗だけを返します */
 	//------------------------------------------------------------------------------
 	pub(in crate::win32) fn poll(&mut self, ui: &mut Screen, busy: bool) -> io::Result<()> {
 		let panes = &ui.panes[..ui.layout.count];
@@ -179,7 +179,7 @@ impl Live {
 }
 
 //------------------------------------------------------------------------------
-/** ワーカーで変更された名前を重複なく照会します。通知欠落時の列挙エラーは呼び出し側へ返します。 */
+/** ワーカーで変更された名前を重複なく照会します。通知欠落時の列挙エラーは呼び出し側へ返します */
 //------------------------------------------------------------------------------
 fn read(path: &Path, names: Option<Vec<OsString>>, limit: usize) -> io::Result<Changes> {
 	// 変更名が欠落している場合だけ一覧全体を読み直す
@@ -207,7 +207,7 @@ fn read(path: &Path, names: Option<Vec<OsString>>, limit: usize) -> io::Result<C
 
 //------------------------------------------------------------------------------
 /** 通知名一件の実際の表記と属性を一度に取得します。大小文字だけの改名でも旧表記は消します。
- * 削除済みなら None、アクセス拒否など判定不能ならエラーを返します。
+ * 削除済みなら None、アクセス拒否など判定不能ならエラーを返します
  */
 //------------------------------------------------------------------------------
 fn attribute(path: &Path, name: &OsString) -> io::Result<Option<Entry>> {
@@ -226,7 +226,7 @@ fn attribute(path: &Path, name: &OsString) -> io::Result<Option<Entry>> {
 		wide.splice(..0, [92, 92, 63, 92]);
 	}
 	let mut data = WIN32_FIND_DATAW::default();
-	// SAFETY: 終端付きの絶対パスと書き込み可能な構造体を呼び出し中保持する。
+	// SAFETY: 終端付きの絶対パスと書き込み可能な構造体を呼び出し中保持する
 	let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
 	// ハンドルを得られない原因を直ちに取り出す
 	if handle == INVALID_HANDLE_VALUE {
@@ -238,7 +238,7 @@ fn attribute(path: &Path, name: &OsString) -> io::Result<Option<Entry>> {
 			Err(e)
 		};
 	}
-	// SAFETY: この呼び出しで取得した検索ハンドルを一度だけ解放する。
+	// SAFETY: この呼び出しで取得した検索ハンドルを一度だけ解放する
 	unsafe {
 		FindClose(handle);
 	}
@@ -254,7 +254,7 @@ fn attribute(path: &Path, name: &OsString) -> io::Result<Option<Entry>> {
 		&& data.dwReserved0 & 0x20000000 != 0;
 	let time = data.ftLastWriteTime;
 	let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-	// FILETIME は 1601 年からの 100ns 単位。
+	// FILETIME は 1601 年からの 100ns 単位
 	let modified = std::time::UNIX_EPOCH
 		.checked_sub(std::time::Duration::from_secs(11_644_473_600))
 		.and_then(|epoch| {
@@ -277,7 +277,7 @@ fn attribute(path: &Path, name: &OsString) -> io::Result<Option<Entry>> {
  * UI スレッドで changes を pane に反映し、変更があれば真を返します。
  * full のときだけ通知にない行も削除し、新着は limit 件の範囲で末尾へ追加します。
  * 新着時は末尾までスクロールします。削除後も残存行の順序と選択を保ち、選択が消えたときは削除位置の行へ移します。
- * language での表示に切り替え、仮想一覧の件数設定に失敗した場合はエラーを返します。
+ * language での表示に切り替え、仮想一覧の件数設定に失敗した場合はエラーを返します
  */
 //------------------------------------------------------------------------------
 fn apply(
@@ -327,7 +327,7 @@ fn apply(
 	if edits.is_empty() && !append && removed.is_empty() {
 		return Ok(false);
 	}
-	// 旧行の参照を外す前に、このペインのスクロール位置と削除されたカーソル位置を確定する。
+	// 旧行の参照を外す前に、このペインのスクロール位置と削除されたカーソル位置を確定する
 	let mut deletion =
 		(!removed.is_empty()).then(|| remaining_rows(pane, |i| removed.contains(&i)));
 	ROWS.with_borrow_mut(|all| all[pane.key.pane as usize] = None);
@@ -336,26 +336,26 @@ fn apply(
 	for &(_, i, e) in &edits {
 		entries[i] = e.clone();
 	}
-	// 新着がある場合だけ未使用の列挙位置を探す。
+	// 新着がある場合だけ未使用の列挙位置を探す
 	if append {
 		let mut free = Vec::new();
-		// 同時に消える項目は選択の復元で旧名を参照するため、以前から空いた位置だけを再利用する。
+		// 同時に消える項目は選択の復元で旧名を参照するため、以前から空いた位置だけを再利用する
 		if entries.len() > pane.order.len() {
 			let mut used = vec![false; entries.len()];
-			// 旧表示順に含まれる列挙位置すべてを再利用の対象から外す。
+			// 旧表示順に含まれる列挙位置すべてを再利用の対象から外す
 			for &i in pane.order.iter() {
 				used[i] = true;
 			}
 			free.extend((0..used.len()).filter(|&i| !used[i]));
 		}
-		// 削除時には旧表示順を patch に残し、削除後の行順へ新着を追加する。
+		// 削除時には旧表示順を patch に残し、削除後の行順へ新着を追加する
 		let next = match &mut deletion {
 			Some((order, _)) => order,
 			None => Rc::make_mut(&mut pane.order),
 		};
-		// 通知順を保ち、上限内の新着だけを末尾に加える。
+		// 通知順を保ち、上限内の新着だけを末尾に加える
 		for e in added {
-			// 再利用した位置のアイコンは新しい名前で取り直す。
+			// 再利用した位置のアイコンは新しい名前で取り直す
 			if let Some(i) = free.pop() {
 				entries[i] = e.clone();
 				win32::file_icons::forget(pane.key, i);
@@ -367,7 +367,7 @@ fn apply(
 		}
 	}
 	register(pane, language);
-	// 件数が変わらない改名通知でも、削除した行の選択とフォーカスを復元する。
+	// 件数が変わらない改名通知でも、削除した行の選択とフォーカスを復元する
 	if let Some((order, position)) = deletion {
 		patch(
 			pane,
@@ -383,7 +383,7 @@ fn apply(
 	}
 	// 行が増えたときだけ仮想一覧に新件数を知らせる
 	if append {
-		// SAFETY: 自スレッドの仮想一覧へ登録済みの新件数だけを渡す。
+		// SAFETY: 自スレッドの仮想一覧へ登録済みの新件数だけを渡す
 		win32::frame::check(unsafe {
 			SendMessageW(
 				pane.list,
@@ -396,7 +396,7 @@ fn apply(
 	}
 	// 影響を受けた既存行に再描画を限定する
 	for (row, _, _) in edits {
-		// SAFETY: 追加や属性更新で位置が変わっていない既存行だけを再描画する。
+		// SAFETY: 追加や属性更新で位置が変わっていない既存行だけを再描画する
 		unsafe {
 			SendMessageW(pane.list, cc::LVM_REDRAWITEMS, row, row as isize);
 		}

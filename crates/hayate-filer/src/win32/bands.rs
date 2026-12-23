@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: bands.rs
- * - 概要: アドレス、ドライブ、ツール、作業セットと同期セットの配置と並べ替えを管理します。
- * - バージョン: 01.11.00
+ * - 概要: アドレス、ドライブ、ツール、作業セットと同期セットの配置と並べ替えを管理します
+ * - バージョン: 01.11.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -34,29 +34,29 @@ use windows_sys::{
 	core::w,
 };
 
-/// 標準 ReBar の通知元。
+/// 標準 ReBar の通知元
 pub(super) const ID: usize = 26;
 
-/// 親の破棄まで UI スレッドから利用する操作領域。
+/// 親の破棄まで UI スレッドから利用する操作領域
 pub(super) struct Bands {
-	/// 標準コントロールが順序、改行と幅を管理する。
+	/// 標準コントロールが順序、改行と幅を管理する
 	bar: HWND,
-	/// アドレス欄とラベルの親。
+	/// アドレス欄とラベルの親
 	pub(super) address: HWND,
-	/// ドライブボタンとラベルの親。
+	/// ドライブボタンとラベルの親
 	pub(super) drives: HWND,
-	/// ツールボタンの親。
+	/// ツールボタンの親
 	pub(super) tools: HWND,
-	/// 作業セットと同期セットのラベル・操作部の親。
+	/// 作業セットと同期セットのラベル・操作部の親
 	pub(super) worksets: HWND,
-	/// 同じ寸法の再設定でユーザーの配置を上書きしないための前回値。
+	/// 同じ寸法の再設定でユーザーの配置を上書きしないための前回値
 	metrics: Cell<Option<[(i32, i32); 4]>>,
-	/// 言語と文字サイズが同じ間は見出しの実測幅を再利用する。
+	/// 言語と文字サイズが同じ間は見出しの実測幅を再利用する
 	widths: Cell<Option<(super::Language, i32, [i32; 4])>>,
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで ui のアドレス、ドライブ、作業セット、同期セットの見出し幅をピクセルで返します。計測できない項目は 0 とし、呼び出し元の最小幅を使用します。 */
+/** UI スレッドで ui のアドレス、ドライブ、作業セット、同期セットの見出し幅をピクセルで返します。計測できない項目は 0 とし、呼び出し元の最小幅を使用します */
 //------------------------------------------------------------------------------
 fn label_widths(ui: &Screen) -> [i32; 4] {
 	let language = ui.layout.language;
@@ -69,7 +69,7 @@ fn label_widths(ui: &Screen) -> [i32; 4] {
 	}
 	let t = language.labels();
 	let control = ui.labels[0];
-	// SAFETY: 同じ UI スレッドの存続中のラベルからフォントを借り、選択を復元して DC を返す。
+	// SAFETY: 同じ UI スレッドの存続中のラベルからフォントを借り、選択を復元して DC を返す
 	unsafe {
 		let font = wm::SendMessageW(control, wm::WM_GETFONT, 0, 0) as gdi::HGDIOBJ;
 		if font.is_null() {
@@ -103,7 +103,7 @@ fn label_widths(ui: &Screen) -> [i32; 4] {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで frame に操作領域と同じシステム色の標準 ReBar と四つの子を作成します。失敗時も生成済みの子は親が回収します。 */
+/** UI スレッドで frame に操作領域と同じシステム色の標準 ReBar と四つの子を作成します。失敗時も生成済みの子は親が回収します */
 //------------------------------------------------------------------------------
 pub(super) fn create(frame: &Frame) -> io::Result<Bands> {
 	let clip = wm::WS_CLIPCHILDREN | wm::WS_CLIPSIBLINGS;
@@ -132,7 +132,7 @@ pub(super) fn create(frame: &Frame) -> io::Result<Bands> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで各バンドの最小寸法を反映します。初回以降は固定 ID で位置を照合し、順序と改行を維持します。登録または寸法更新の失敗は呼び出し元に返します。 */
+/** UI スレッドで各バンドの最小寸法を反映します。初回以降は固定 ID で位置を照合し、順序と改行を維持します。登録または寸法更新の失敗は呼び出し元に返します */
 //------------------------------------------------------------------------------
 fn update(bands: &Bands, metrics: [(i32, i32); 4]) -> io::Result<()> {
 	let previous = bands.metrics.get();
@@ -183,7 +183,7 @@ fn update(bands: &Bands, metrics: [(i32, i32); 4]) -> io::Result<()> {
 			)
 		};
 		check(
-			// SAFETY: 同じ UI スレッドの子だけを登録し、同期送信中は band を保持する。
+			// SAFETY: 同じ UI スレッドの子だけを登録し、同期送信中は band を保持する
 			unsafe { wm::SendMessageW(bands.bar, message, position, &raw mut band as isize) }
 				as i32,
 		)?;
@@ -203,21 +203,21 @@ fn update(bands: &Bands, metrics: [(i32, i32); 4]) -> io::Result<()> {
 //------------------------------------------------------------------------------
 /**
  * ツールと作業セットを含むバンド内の子を UI スレッドで配置します。
- * 作業セットの右に同期セットの操作部を置く幅がなければ、同じバンドの中で折り返します。
+ * 作業セットの右に同期セットの操作部を置く幅がなければ、同じバンドの中で折り返します
  *
  * # Arguments
  *
- * - `ui`: バンドと表示文字サイズを保持する画面。本呼出し中だけ借用します。
- * - `width`: 親のクライアント領域の幅（ピクセル）。
+ * - `ui`: バンドと表示文字サイズを保持する画面。本呼出し中だけ借用します
+ * - `width`: 親のクライアント領域の幅（ピクセル）
  *
  * # Returns
  *
- * 親のクライアント座標における ReBar 下端の位置をピクセルで返します。
+ * 親のクライアント座標における ReBar 下端の位置をピクセルで返します
  *
  * # Errors
  *
  * 寸法取得や配置の失敗を返します。失敗までに移動した子の位置は残ります。
- * 入力中の内容と子ウィンドウの所有権は保持します。
+ * 入力中の内容と子ウィンドウの所有権は保持します
  */
 //------------------------------------------------------------------------------
 pub(super) fn arrange(ui: &Screen, width: i32) -> io::Result<i32> {
@@ -245,12 +245,12 @@ pub(super) fn arrange(ui: &Screen, width: i32) -> io::Result<i32> {
 	let sync_fixed_width = sync_name + icon_width * 3 + gap * 4;
 	let combo_min_width = 80;
 	let combo_max_width = (px * 14).max(170);
-	// ドライブ・ツールと同じ段に収める場合は、三つのグリップと境界を除いて残りの幅を分ける。
+	// ドライブ・ツールと同じ段に収める場合は、三つのグリップと境界を除いて残りの幅を分ける
 	let band_width = (width - 22).max(1);
 	let shared_width = band_width - drive_width - tool_width - 44;
 	let shared_combo = (shared_width - workset_fixed_width - sync_fixed_width - group_gap) / 2;
 	let sync_below = shared_combo < combo_min_width;
-	// 同じ段に収まらない場合は、各行の幅を選択欄に割り当てる。
+	// 同じ段に収まらない場合は、各行の幅を選択欄に割り当てる
 	let (workset_combo, sync_combo) = if sync_below {
 		(
 			(band_width - workset_fixed_width).clamp(combo_min_width, combo_max_width),
@@ -276,16 +276,16 @@ pub(super) fn arrange(ui: &Screen, width: i32) -> io::Result<i32> {
 	let mut right = 0;
 	let mut top = 0;
 	let mut workset_width = 0;
-	// 全操作部がバンド幅に収まるよう、幅が足りなくなった位置で次の行に送る。
+	// 全操作部がバンド幅に収まるよう、幅が足りなくなった位置で次の行に送る
 	for (index, ((_, width, _, _), position)) in
 		set_controls.iter().zip(&mut set_positions).enumerate()
 	{
 		let width = (*width).min(band_width);
 		let starts_sync = index == 4;
-		// 同じ行に並ぶグループの間は広めに空ける。
+		// 同じ行に並ぶグループの間は広めに空ける
 		let spacing = if starts_sync { group_gap } else { gap };
 		let mut left = right + spacing * i32::from(right > 0);
-		// 幅が狭い場合は同期セットを新しい行から始める。
+		// 幅が狭い場合は同期セットを新しい行から始める
 		if (starts_sync && sync_below) || left + width > band_width {
 			left = 0;
 			top += row;
@@ -331,12 +331,12 @@ pub(super) fn arrange(ui: &Screen, width: i32) -> io::Result<i32> {
 			row,
 		)?;
 	}
-	// 固定幅のアイコンに続けて、文字サイズに応じた幅で Base64 を配置する。
+	// 固定幅のアイコンに続けて、文字サイズに応じた幅で Base64 を配置する
 	for (i, &button) in ui.tools.iter().enumerate() {
 		place(button, i as i32 * 30, 0, 28, row)?;
 	}
 	place(ui.base64, base64_x, 0, base64_width, row)?;
-	// ReBar の高さを確定してから、作業セットと同期セットの各子を移動する。
+	// ReBar の高さを確定してから、作業セットと同期セットの各子を移動する
 	for ((control, _, offset, height), (left, top, width)) in
 		set_controls.into_iter().zip(set_positions)
 	{

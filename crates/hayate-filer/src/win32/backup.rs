@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: backup.rs
- * - 概要: 表示・操作設定の一括書き出しと通常終了時の復元を管理します。
- * - バージョン: 01.02.00
+ * - 概要: 表示・操作設定の一括書き出しと通常終了時の復元を管理します
+ * - バージョン: 01.02.01
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -36,7 +36,7 @@ use std::{
 use windows_sys::Win32::UI::Controls::Dialogs as dlg;
 use zeroize::Zeroizing;
 
-// 版1では添字だけを保存する。追加は末尾に限定し、入力からファイル名を組み立てない。
+// 版1では添字だけを保存する。追加は末尾に限定し、入力からファイル名を組み立てない
 const FILES: &[&str] = &[
 	"layout.ini",
 	"locked-tabs",
@@ -63,36 +63,36 @@ const FILES: &[&str] = &[
 ];
 const MAX: usize = 64 * 1024 * 1024;
 
-/// 承認済みの設定一式。通常の終了処理が成功するまでディスクには適用しません。
+/// 承認済みの設定一式。通常の終了処理が成功するまでディスクには適用しません
 pub(crate) struct Restore {
-	/// 許可した番号と検証済みの内容です。
+	/// 許可した番号と検証済みの内容です
 	entries: Vec<(usize, Vec<u8>)>,
-	/// 暗号化版だけが置換する接続設定です。
+	/// 暗号化版だけが置換する接続設定です
 	remote: Option<secure::Remote>,
 }
 
-/// ワーカーから画面に引き渡す処理結果です。
+/// ワーカーから画面に引き渡す処理結果です
 enum Outcome {
-	/// 書き出しを完了しました。真の場合は接続情報を含みます。
+	/// 書き出しを完了しました。真の場合は接続情報を含みます
 	Exported(bool),
-	/// 読み込んだ暗号文を保持し、入力後に同じ内容を検証します。
+	/// 読み込んだ暗号文を保持し、入力後に同じ内容を検証します
 	Locked(Vec<u8>),
-	/// 検証に成功し、置換の承認を待っています。
+	/// 検証に成功し、置換の承認を待っています
 	Ready(Restore),
-	/// 認証または内容検査に失敗しました。
+	/// 認証または内容検査に失敗しました
 	Invalid,
 }
 
-/// 画面で同時に扱うバックアップは一件です。
+/// 画面で同時に扱うバックアップは一件です
 #[derive(Default)]
 pub(super) struct Task {
-	/// ワーカー完了時に一度だけ受信します。
+	/// ワーカー完了時に一度だけ受信します
 	pending: Option<Receiver<io::Result<Outcome>>>,
-	/// 取り込みを了承した場合だけ起動側に引き渡します。
+	/// 取り込みを了承した場合だけ起動側に引き渡します
 	pub(super) restore: Option<Restore>,
 }
 
-/** ローカルの設定フォルダを取得します。相対パスは拒否します。 */
+/** ローカルの設定フォルダを取得します。相対パスは拒否します */
 fn root() -> io::Result<PathBuf> {
 	std::env::var_os("LOCALAPPDATA")
 		.map(PathBuf::from)
@@ -101,7 +101,7 @@ fn root() -> io::Result<PathBuf> {
 		.ok_or(io::ErrorKind::NotFound.into())
 }
 
-/** 主画面の表示言語で保存先または読み込み元を選び、取消時にはパスを返しません。 */
+/** 主画面の表示言語で保存先または読み込み元を選び、取消時にはパスを返しません */
 fn choose(ui: &Screen, command: usize) -> io::Result<Option<PathBuf>> {
 	let mut path = vec![0u16; 32768];
 	let labels = ui.layout.language.labels();
@@ -134,7 +134,7 @@ fn choose(ui: &Screen, command: usize) -> io::Result<Option<PathBuf>> {
 			},
 		..Default::default()
 	};
-	// SAFETY: 同期呼び出し中は終端付き配列と指定長の出力バッファを保持します。
+	// SAFETY: 同期呼び出し中は終端付き配列と指定長の出力バッファを保持します
 	unsafe {
 		let result = if import {
 			dlg::GetOpenFileNameW(&mut file)
@@ -163,10 +163,10 @@ fn choose(ui: &Screen, command: usize) -> io::Result<Option<PathBuf>> {
 	Ok(Some(path))
 }
 
-/// 新規作成できた作業フォルダだけを所有します。
+/// 新規作成できた作業フォルダだけを所有します
 struct Stage(PathBuf);
 impl Stage {
-	/** 既存の作業や復旧元と衝突するときは別名を使用します。 */
+	/** 既存の作業や復旧元と衝突するときは別名を使用します */
 	fn create(root: &Path) -> io::Result<Self> {
 		fs::create_dir_all(root)?;
 		for n in 0..1000 {
@@ -181,7 +181,7 @@ impl Stage {
 	}
 }
 impl Drop for Stage {
-	/** 自分が生成した設定だけを片付け、復旧用のサブフォルダには触れません。 */
+	/** 自分が生成した設定だけを片付け、復旧用のサブフォルダには触れません */
 	fn drop(&mut self) {
 		for name in FILES {
 			let _ = fs::remove_file(self.0.join(name));
@@ -192,7 +192,7 @@ impl Drop for Stage {
 	}
 }
 
-/** 検証用の設定を本番と同じ読込処理に渡し、壊れた設定は採用しません。 */
+/** 検証用の設定を本番と同じ読込処理に渡し、壊れた設定は採用しません */
 fn validate(dir: &Path, id: usize) -> io::Result<()> {
 	let path = &dir.join(FILES[id]);
 	match FILES[id] {
@@ -215,11 +215,11 @@ fn validate(dir: &Path, id: usize) -> io::Result<()> {
 	}
 }
 
-/** 同じ設定フォルダ内のファイルを既存の移動先に上書きせず移します。 */
+/** 同じ設定フォルダ内のファイルを既存の移動先に上書きせず移します */
 fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 	use std::os::windows::ffi::OsStrExt;
 	let terminated = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-	// SAFETY: どちらも設定フォルダ下の固定名から作成し、関数が戻るまで終端付き配列が有効です。
+	// SAFETY: どちらも設定フォルダ下の固定名から作成し、関数が戻るまで終端付き配列が有効です
 	super::frame::check(unsafe {
 		windows_sys::Win32::Storage::FileSystem::MoveFileW(
 			terminated(from).as_ptr(),
@@ -228,7 +228,7 @@ fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 	})
 }
 impl Restore {
-	/** 版、番号、合計長と gzip の検査値を確認します。未知の番号や重複は全体を拒否します。 */
+	/** 版、番号、合計長と gzip の検査値を確認します。未知の番号や重複は全体を拒否します */
 	fn decode(bytes: &[u8]) -> io::Result<Self> {
 		let mut decoder = GzDecoder::new(bytes);
 		let mut data = Vec::new();
@@ -265,7 +265,7 @@ impl Restore {
 		})
 	}
 
-	/** 全項目を専用フォルダへ書いてから検証します。失敗時に既存設定を変更しません。 */
+	/** 全項目を専用フォルダへ書いてから検証します。失敗時に既存設定を変更しません */
 	fn stage(&self, base: &Path) -> io::Result<Stage> {
 		let stage = Stage::create(base)?;
 		for (id, content) in &self.entries {
@@ -277,12 +277,12 @@ impl Restore {
 		Ok(stage)
 	}
 
-	/** 通常保存後、置換するファイルだけを退避します。失敗時は逆順に復元し、復旧元は削除しません。 */
+	/** 通常保存後、置換するファイルだけを退避します。失敗時は逆順に復元し、復旧元は削除しません */
 	pub(crate) fn apply(self) -> io::Result<()> {
 		self.install(&root()?)
 	}
 
-	/** 検証済みの設定を同じボリューム内で確定し、競合した既存項目の置換を避けます。 */
+	/** 検証済みの設定を同じボリューム内で確定し、競合した既存項目の置換を避けます */
 	fn install(self, base: &Path) -> io::Result<()> {
 		let stage = self.stage(base)?;
 		let old = stage.0.join("previous");
@@ -343,7 +343,7 @@ impl Restore {
 	}
 }
 
-/** 指定された設定のみを圧縮し、書き込み完了まで既存の出力ファイルを保ちます。 */
+/** 指定された設定のみを圧縮し、書き込み完了まで既存の出力ファイルを保ちます */
 fn export(base: &Path, live: &Path, path: &Path, password: Option<&str>) -> io::Result<()> {
 	let mut out = GzEncoder::new(Vec::new(), Compression::fast());
 	out.write_all(b"HFBK\x01")?;
@@ -384,12 +384,12 @@ fn export(base: &Path, live: &Path, path: &Path, password: Option<&str>) -> io::
 }
 
 impl Task {
-	/** 終了時にワーカー結果を回収する必要がある間だけ真を返します。 */
+	/** 終了時にワーカー結果を回収する必要がある間だけ真を返します */
 	pub(super) fn busy(&self) -> bool {
 		self.pending.is_some()
 	}
 
-	/** 現在の設定を複製し、指定先の読み書きと検査をワーカーへ委譲します。 */
+	/** 現在の設定を複製し、指定先の読み書きと検査をワーカーへ委譲します */
 	pub(super) fn start(&mut self, ui: &mut Screen, command: usize) -> io::Result<()> {
 		let labels = ui.layout.language.labels();
 		if self.busy() || self.restore.is_some() || ui.sets.busy() || ui.favorites.busy() {
@@ -456,7 +456,7 @@ impl Task {
 		status::notice(ui, labels.backup_checking)
 	}
 
-	/** 完了を待たずに回収し、その時点の表示言語で承認と結果を案内します。承認後だけ復元を予約します。 */
+	/** 完了を待たずに回収し、その時点の表示言語で承認と結果を案内します。承認後だけ復元を予約します */
 	pub(super) fn poll(&mut self, ui: &mut Screen) -> io::Result<()> {
 		let Some(rx) = &self.pending else {
 			return Ok(());

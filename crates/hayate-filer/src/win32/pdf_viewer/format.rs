@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: format.rs
- * - 概要: PDF 編集の表示倍率、太字と文字色の操作をまとめます。
- * - バージョン: 01.00.01
+ * - 概要: PDF 編集の表示倍率、太字と文字色の操作をまとめます
+ * - バージョン: 01.00.02
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -30,15 +30,15 @@ use windows_sys::{
 	core::w,
 };
 
-/// 縮小ボタンです。
+/// 縮小ボタンです
 pub(super) const OUT: usize = 2321;
-/// 幅合わせに戻すボタンです。
+/// 幅合わせに戻すボタンです
 pub(super) const FIT: usize = 2322;
-/// 拡大ボタンです。
+/// 拡大ボタンです
 pub(super) const IN: usize = 2323;
-/// 太字の切り替えです。
+/// 太字の切り替えです
 pub(super) const BOLD: usize = 2324;
-/// 色の候補一覧です。
+/// 色の候補一覧です
 pub(super) const COLOR: usize = 2325;
 
 const COLORS: [Option<u32>; 9] = [
@@ -53,32 +53,32 @@ const COLORS: [Option<u32>; 9] = [
 	Some(0xffffff),
 ];
 
-/// 原稿に追加する書式です。未指定の色では PDF 側の描画色を使います。
+/// 原稿に追加する書式です。未指定の色では PDF 側の描画色を使います
 #[derive(Default, Clone, Copy, PartialEq)]
 pub(super) struct Style {
-	/// 太字を重ねるかどうかです。
+	/// 太字を重ねるかどうかです
 	pub(super) bold: bool,
-	/// RGB の順に格納した文字色です。
+	/// RGB の順に格納した文字色です
 	pub(super) color: Option<u32>,
 }
 
-/// 画面に属する操作欄です。表示倍率は保存する PDF の文字サイズに影響しません。
+/// 画面に属する操作欄です。表示倍率は保存する PDF の文字サイズに影響しません
 pub(super) struct Bar {
-	/// ズームと書式設定の子ウィンドウです。
+	/// ズームと書式設定の子ウィンドウです
 	pub(super) controls: [HWND; 6],
-	/// 用紙幅を 100% とする表示倍率です。
+	/// 用紙幅を 100% とする表示倍率です
 	pub(super) percent: i32,
 }
 
 //------------------------------------------------------------------------------
 /**
- * 直接編集中の本文欄では指定色を反映して借用ブラシを返し、他の通知は後続へ渡します。
+ * 直接編集中の本文欄では指定色を反映して借用ブラシを返し、他の通知は後続へ渡します
  *
  * # Safety
  *
  * `h` の作成スレッド上で、サブクラスの登録番号 `id` と `message` に対応する引数を渡してください。
  * `WM_CTLCOLOREDIT` の `word` は描画用 DC、`param` は子の HWND とし、同期通知中は有効に保ちます。
- * `data` は 0 または 24 ビットの RGB 値に 1 を加えた値です。ポインターは渡せません。
+ * `data` は 0 または 24 ビットの RGB 値に 1 を加えた値です。ポインターは渡せません
  */
 //------------------------------------------------------------------------------
 unsafe extern "system" fn tint(
@@ -89,26 +89,26 @@ unsafe extern "system" fn tint(
 	id: usize,
 	data: usize,
 ) -> isize {
-	// 親の破棄完了後に通知が来ないよう、登録した組だけを外す。
+	// 親の破棄完了後に通知が来ないよう、登録した組だけを外す
 	if message == wm::WM_NCDESTROY {
-		// SAFETY: 破棄中の親に登録した関数と ID を、作成元のスレッドから指定する。
+		// SAFETY: 破棄中の親に登録した関数と ID を、作成元のスレッドから指定する
 		unsafe { Shell::RemoveWindowSubclass(h, Some(tint), id) };
 	}
-	// 自動色と他の編集欄は共通テーマの処理を使う。
+	// 自動色と他の編集欄は共通テーマの処理を使う
 	if message == wm::WM_CTLCOLOREDIT
 		&& data != 0
-		// SAFETY: 編集欄の描画通知であることを確定してから、同期中だけ子の番号を照会する。
+		// SAFETY: 編集欄の描画通知であることを確定してから、同期中だけ子の番号を照会する
 		&& unsafe { wm::GetDlgCtrlID(param as HWND) } as usize == id
 	{
 		let dc = word as gdi::HDC;
 		let rgb = (data - 1) as u32;
-		// 白に近い文字が用紙の上でも見えるよう入力欄だけ濃い背景に切り替える。
+		// 白に近い文字が用紙の上でも見えるよう入力欄だけ濃い背景に切り替える
 		let bg = if ((rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114) > 160000 {
 			0x282828
 		} else {
 			0xffffff
 		};
-		// SAFETY: 同期中だけ借りた DC に設定し、返す標準ブラシは OS が所有する。
+		// SAFETY: 同期中だけ借りた DC に設定し、返す標準ブラシは OS が所有する
 		unsafe {
 			gdi::SetTextColor(dc, rgb.swap_bytes() >> 8);
 			gdi::SetBkColor(dc, bg);
@@ -116,13 +116,13 @@ unsafe extern "system" fn tint(
 			return gdi::GetStockObject(gdi::DC_BRUSH) as isize;
 		}
 	}
-	// SAFETY: 未処理のメッセージをそのまま後続へ渡し、再入し得る復帰後に子へ触れない。
+	// SAFETY: 未処理のメッセージをそのまま後続へ渡し、再入し得る復帰後に子へ触れない
 	unsafe { Shell::DefSubclassProc(h, message, word, param) }
 }
 
 impl Bar {
 	//------------------------------------------------------------------------------
-	/** 親が所有する倍率ボタンとローカライズした色一覧を作成します。 */
+	/** 親が所有する倍率ボタンとローカライズした色一覧を作成します */
 	//------------------------------------------------------------------------------
 	pub(super) fn create(owner: &Frame, t: &Labels) -> io::Result<Self> {
 		let button = |name, id| frame::child(owner, w!("BUTTON"), name, wm::WS_TABSTOP, id);
@@ -133,7 +133,7 @@ impl Bar {
 			wm::WS_TABSTOP | wm::WS_VSCROLL | wm::CBS_DROPDOWNLIST as u32,
 			COLOR,
 		)?;
-		// 色番号と一致するよう自動選択から白まで順に翻訳名を追加する。
+		// 色番号と一致するよう自動選択から白まで順に翻訳名を追加する
 		for name in [
 			t.pdf_auto,
 			t.capture_black,
@@ -145,7 +145,7 @@ impl Bar {
 			t.capture_gray,
 			t.capture_white,
 		] {
-			// SAFETY: 候補名を呼び出し中に複製し、失敗時は画面作成を中止します。
+			// SAFETY: 候補名を呼び出し中に複製し、失敗時は画面作成を中止します
 			if unsafe {
 				wm::SendMessageW(colors, wm::CB_ADDSTRING, 0, wide(name).as_ptr() as isize)
 			} < 0
@@ -174,20 +174,20 @@ impl Bar {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 編集ペイン幅に合わせ、ラベルの隣にドロップダウンを配置します。 */
+	/** 編集ペイン幅に合わせ、ラベルの隣にドロップダウンを配置します */
 	//------------------------------------------------------------------------------
 	pub(super) fn layout(&self, left: i32, available: i32, px: i32) -> io::Result<()> {
 		let unit = (available / 32).clamp(1, px);
 		let mut x = left;
-		// 六つの子を幅の比率に従って左から配置する。
+		// 六つの子を幅の比率に従って左から配置する
 		for (i, n) in [3, 6, 3, 5, 6, 9].into_iter().enumerate() {
 			place(
 				self.controls[i],
 				x,
-				// 色見出しの文字高を隣の入力欄に合わせる。
+				// 色見出しの文字高を隣の入力欄に合わせる
 				3 * px + if i == 4 { px / 2 } else { 0 },
 				(unit * n - 3).max(1),
-				// 色の候補を開けるようコンボだけ縦方向の余白を取る。
+				// 色の候補を開けるようコンボだけ縦方向の余白を取る
 				if i == 5 { px * 19 } else { 2 * px },
 			)?;
 			x += unit * n;
@@ -196,22 +196,22 @@ impl Bar {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 候補順から指定色を取得します。未選択の場合は原稿の色に戻します。 */
+	/** 候補順から指定色を取得します。未選択の場合は原稿の色に戻します */
 	//------------------------------------------------------------------------------
 	pub(super) fn color(&self) -> Option<u32> {
-		// SAFETY: 同一画面のコンボを問い合わせます。
+		// SAFETY: 同一画面のコンボを問い合わせます
 		let index = unsafe { wm::SendMessageW(self.controls[5], wm::CB_GETCURSEL, 0, 0) };
 		COLORS.get(index as usize).copied().flatten()
 	}
 
 	//------------------------------------------------------------------------------
-	/** 選択された本文を切り替えるたび、チェック、色、操作可否を揃えます。 */
+	/** 選択された本文を切り替えるたび、チェック、色、操作可否を揃えます */
 	//------------------------------------------------------------------------------
 	pub(super) fn sync(&self, style: Style, idle: bool, field: HWND, inline: bool) {
 		let index = COLORS.iter().position(|c| *c == style.color).unwrap_or(0);
-		// SAFETY: 同一親のコントロールだけを操作し、色は所有権を伴わない数値で渡します。
+		// SAFETY: 同一親のコントロールだけを操作し、色は所有権を伴わない数値で渡します
 		unsafe {
-			// 倍率の上下限と保存状態に合わせて全ての操作部品を更新する。
+			// 倍率の上下限と保存状態に合わせて全ての操作部品を更新する
 			for (i, h) in self.controls.iter().enumerate() {
 				kb::EnableWindow(
 					*h,

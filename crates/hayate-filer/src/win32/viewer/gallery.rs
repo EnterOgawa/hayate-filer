@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: gallery.rs
- * - 概要: 一覧で選んだ画像の縮小画面を開き、表示中のカードだけを非同期で読み込みます。
- * - バージョン: 01.03.00
+ * - 概要: 一覧で選んだ画像の縮小画面を開き、表示中のカードだけを非同期で読み込みます
+ * - バージョン: 01.03.01
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -47,49 +47,49 @@ const LIST: usize = 1980;
 const STATUS: usize = 1981;
 const POLL: usize = 1;
 
-/// 復号中に表示領域や配色が変わっても識別できる一枚分の依頼です。
+/// 復号中に表示領域や配色が変わっても識別できる一枚分の依頼です
 struct Request {
-	/// 開始時に確定した一覧の位置です。
+	/// 開始時に確定した一覧の位置です
 	index: usize,
-	/// OS の元のパスを所有します。
+	/// OS の元のパスを所有します
 	path: PathBuf,
-	/// UI スレッドで決めた余白の配色です。
+	/// UI スレッドで決めた余白の配色です
 	dark: bool,
 }
 
-/// 一件の失敗はそのカードにだけ表示し、残りの処理を続けます。
+/// 一件の失敗はそのカードにだけ表示し、残りの処理を続けます
 struct Reply {
-	/// 位置の再利用を判別する依頼時のパスです。
+	/// 位置の再利用を判別する依頼時のパスです
 	path: PathBuf,
-	/// 依頼元の項目位置です。
+	/// 依頼元の項目位置です
 	index: usize,
-	/// 依頼時の配色です。
+	/// 依頼時の配色です
 	dark: bool,
-	/// UI に所有権を渡す縮小画像と、同じ読み込みで識別した実体です。
+	/// UI に所有権を渡す縮小画像と、同じ読み込みで識別した実体です
 	thumbnail: Thumbnail,
 }
 
-/// 一つのウィンドウと子、縮小画像、専用ワーカーの通信路を UI スレッドで所有します。
+/// 一つのウィンドウと子、縮小画像、専用ワーカーの通信路を UI スレッドで所有します
 pub(in crate::win32) struct Gallery {
-	/// 確認と通知を発行元だけに返すための識別子です。
+	/// 確認と通知を発行元だけに返すための識別子です
 	token: Rc<()>,
-	/// 画像の読み込みが進んでも選択変更まで保持する操作結果です。
+	/// 画像の読み込みが進んでも選択変更まで保持する操作結果です
 	notice: Option<&'static str>,
-	/// カードや通信路より先に破棄し、描画通知とタイマーを停止します。
+	/// カードや通信路より先に破棄し、描画通知とタイマーを停止します
 	frame: frame::Frame,
-	/// 一行ずつスクロールする子ウィンドウを借用します。
+	/// 一行ずつスクロールする子ウィンドウを借用します
 	list: HWND,
-	/// 選択位置、総数と名前を表示する子ウィンドウです。
+	/// 選択位置、総数と名前を表示する子ウィンドウです
 	status: HWND,
-	/// 同期描画の間だけ参照を共有します。
+	/// 同期描画の間だけ参照を共有します
 	cards: Rc<Cards>,
-	/// 画面を閉じると切断し、処理中の一件を最後にワーカーを終了させます。
+	/// 画面を閉じると切断し、処理中の一件を最後にワーカーを終了させます
 	requests: SyncSender<Request>,
-	/// 受信後に表示対象外と分かった画像はここで破棄します。
+	/// 受信後に表示対象外と分かった画像はここで破棄します
 	replies: Receiver<Reply>,
-	/// 同時に一枚だけを復号し、スクロール中の古い要求を蓄積しません。
+	/// 同時に一枚だけを復号し、スクロール中の古い要求を蓄積しません
 	pending: bool,
-	/// 一目盛りに満たないホイールの回転量です。
+	/// 一目盛りに満たないホイールの回転量です
 	wheel: i32,
 }
 
@@ -97,7 +97,7 @@ pub(in crate::win32) struct Gallery {
 /**
  * UI スレッドで paths を選択順に所有する独立した画面を開きます。
  * ui は所有者と現在の一覧の格納先です。初期化失敗時は既存の画面を保ちます。
- * 初期化後に読み込みに失敗した場合は当該画像のカードに案内します。
+ * 初期化後に読み込みに失敗した場合は当該画像のカードに案内します
  */
 //------------------------------------------------------------------------------
 pub(in crate::win32) fn open(ui: &mut Screen, paths: Vec<PathBuf>) -> io::Result<()> {
@@ -117,7 +117,7 @@ pub(in crate::win32) fn open(ui: &mut Screen, paths: Vec<PathBuf>) -> io::Result
 		height * scale / 12,
 	)?;
 	let owner = frame.handle;
-	// SAFETY: 表示前の自画面にリサイズ枠を追加し、アイコンは主画面の所有中だけ借用する。
+	// SAFETY: 表示前の自画面にリサイズ枠を追加し、アイコンは主画面の所有中だけ借用する
 	unsafe {
 		let style = wm::GetWindowLongW(owner, wm::GWL_STYLE) as u32;
 		frame::check(wm::SetWindowLongW(
@@ -179,7 +179,7 @@ pub(in crate::win32) fn open(ui: &mut Screen, paths: Vec<PathBuf>) -> io::Result
 			while let Ok(request) = rx.recv() {
 				let mut view = View::default();
 				view.dark = request.dark;
-				// 復号中だけ実体の差し替えを防ぎ、識別できない画像は表示だけに使う。
+				// 復号中だけ実体の差し替えを防ぎ、識別できない画像は表示だけに使う
 				let guard = Identity::for_thumbnail(&request.path).ok();
 				let image = Image::load(&request.path)
 					.and_then(|source| source.preview(area, view))
@@ -198,7 +198,7 @@ pub(in crate::win32) fn open(ui: &mut Screen, paths: Vec<PathBuf>) -> io::Result
 			}
 		})?;
 	frame::check(i32::from(
-		// SAFETY: 所有する画面の破棄で停止するタイマー。コールバックやポインターを渡さない。
+		// SAFETY: 所有する画面の破棄で停止するタイマー。コールバックやポインターを渡さない
 		unsafe { wm::SetTimer(owner, POLL, 25, None) } != 0,
 	))?;
 	cards::install(owner, list, &cards)?;
@@ -216,7 +216,7 @@ pub(in crate::win32) fn open(ui: &mut Screen, paths: Vec<PathBuf>) -> io::Result
 	};
 	gallery.poll();
 	ui.gallery = Some(gallery);
-	// SAFETY: 所有権の移動後に画面を表示し、直接の子へ入力を渡す。
+	// SAFETY: 所有権の移動後に画面を表示し、直接の子へ入力を渡す
 	unsafe {
 		wm::ShowWindow(
 			owner,
@@ -229,19 +229,19 @@ pub(in crate::win32) fn open(ui: &mut Screen, paths: Vec<PathBuf>) -> io::Result
 
 impl Gallery {
 	//------------------------------------------------------------------------------
-	/** 現在の先頭行を返します。初回に位置が未確定の場合は先頭とします。 */
+	/** 現在の先頭行を返します。初回に位置が未確定の場合は先頭とします */
 	//------------------------------------------------------------------------------
 	fn top(&self) -> usize {
-		// SAFETY: UI が保有する一覧の位置だけを同期取得する。
+		// SAFETY: UI が保有する一覧の位置だけを同期取得する
 		unsafe { wm::SendMessageW(self.list, wm::LB_GETTOPINDEX, 0, 0).max(0) as usize }
 	}
 
 	//------------------------------------------------------------------------------
-	/** 画面に一部だけ見えている行も含む件数を返します。最小化中は 0 です。 */
+	/** 画面に一部だけ見えている行も含む件数を返します。最小化中は 0 です */
 	//------------------------------------------------------------------------------
 	fn rows(&self) -> usize {
 		let mut rect = RECT::default();
-		// SAFETY: UI スレッドの画面と子の状態を照会し、同期中だけ矩形を貸す。
+		// SAFETY: UI スレッドの画面と子の状態を照会し、同期中だけ矩形を貸す
 		if unsafe {
 			wm::IsIconic(self.frame.handle) != 0 || wm::GetClientRect(self.list, &mut rect) == 0
 		} {
@@ -251,7 +251,7 @@ impl Gallery {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 表示外の画像を解放し、現在の配色と表示範囲に一致する結果だけを受け取ります。 */
+	/** 表示外の画像を解放し、現在の配色と表示範囲に一致する結果だけを受け取ります */
 	//------------------------------------------------------------------------------
 	fn poll(&mut self) {
 		let columns = self.cards.columns.get();
@@ -311,7 +311,7 @@ impl Gallery {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 選択位置、総数、ファイル名を更新し、改名直後も選択画像の再読込中は操作結果に併記します。 */
+	/** 選択位置、総数、ファイル名を更新し、改名直後も選択画像の再読込中は操作結果に併記します */
 	//------------------------------------------------------------------------------
 	fn refresh(&self) {
 		let index = self.cards.selected.get();
@@ -334,14 +334,14 @@ impl Gallery {
 			index + 1,
 			self.cards.paths.borrow().len()
 		);
-		// 操作完了と再読込は独立しているため、片方の通知で他方を隠さない。
+		// 操作完了と再読込は独立しているため、片方の通知で他方を隠さない
 		for message in [self.notice.unwrap_or_default(), state] {
 			if !message.is_empty() {
 				caption.push_str("    ");
 				caption.push_str(message);
 			}
 		}
-		// SAFETY: 表示文字列は子が同期中に複製し、再描画にはポインターを渡さない。
+		// SAFETY: 表示文字列は子が同期中に複製し、再描画にはポインターを渡さない
 		unsafe {
 			wm::SetWindowTextW(self.status, wide(caption.trim_end()).as_ptr());
 			gdi::InvalidateRect(self.list, null(), 0);
@@ -349,13 +349,13 @@ impl Gallery {
 	}
 
 	//------------------------------------------------------------------------------
-	/** index を実件数の範囲に収めて選択し、必要に応じて該当行へスクロールします。 */
+	/** index を実件数の範囲に収めて選択し、必要に応じて該当行へスクロールします */
 	//------------------------------------------------------------------------------
 	fn select(&mut self, index: usize) {
 		let index = index.min(self.cards.paths.borrow().len() - 1);
 		self.notice = None;
 		self.cards.selected.set(index);
-		// SAFETY: UI 所有の固定行リストに有効な行番号だけを渡す。
+		// SAFETY: UI 所有の固定行リストに有効な行番号だけを渡す
 		unsafe {
 			wm::SendMessageW(
 				self.list,
@@ -375,7 +375,7 @@ impl Gallery {
  * UI スレッドで縮小画像画面宛ての msg を処理した場合は真を返します。
  * 終了中は新規の操作を止め、通常時は jobs にファイル操作を渡します。
  * ダブルクリックと Enter で選択した一枚を viewer で開きます。
- * 失敗時は画面を維持し、閉じるときは ui が所有する一覧と通信路だけを破棄します。
+ * 失敗時は画面を維持し、閉じるときは ui が所有する一覧と通信路だけを破棄します
  */
 //------------------------------------------------------------------------------
 pub(in crate::win32) fn input(
@@ -427,7 +427,7 @@ pub(in crate::win32) fn input(
 				.top()
 				.saturating_add_signed(-rows as isize)
 				.min(last);
-			// SAFETY: UI 所有の一覧へ表示可能な行番号だけを渡す。
+			// SAFETY: UI 所有の一覧へ表示可能な行番号だけを渡す
 			unsafe { wm::SendMessageW(gallery.list, wm::LB_SETTOPINDEX, top, 0) };
 			gallery.poll();
 			false
@@ -473,7 +473,7 @@ pub(in crate::win32) fn input(
 		let failed = gallery.cards.labels.gallery_failed;
 		// 別画面を作れなかった場合も元の選択と縮小画像は残す
 		if super::open(viewer, ui, &path).is_err() {
-			// SAFETY: 同じ UI スレッドの状態欄へ同期送信し、子が文字列を複製する。
+			// SAFETY: 同じ UI スレッドの状態欄へ同期送信し、子が文字列を複製する
 			unsafe { wm::SetWindowTextW(status, wide(failed).as_ptr()) };
 		}
 	}

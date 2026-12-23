@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: pdf_viewer.rs
- * - 概要: ローカル PDF を WebView2 で表示し、テキストの選択・コピー、本文編集と印刷を提供します。
- * - バージョン: 01.04.00
+ * - 概要: ローカル PDF を WebView2 で表示し、テキストの選択・コピー、本文編集と印刷を提供します
+ * - バージョン: 01.04.01
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -59,46 +59,46 @@ const STATUS: usize = 2305;
 const PRINT: usize = 2306;
 const CLOSE: usize = 2;
 
-/// UI ループが所有する PDF 画面です。WebView2 の通知には編集状態を公開しません。
+/// UI ループが所有する PDF 画面です。WebView2 の通知には編集状態を公開しません
 pub(super) struct Dialog {
-	/// 編集欄のフォントを解放する前に、閲覧部と親子のウィンドウを閉じます。
+	/// 編集欄のフォントを解放する前に、閲覧部と親子のウィンドウを閉じます
 	browser: Rc<Browser>,
-	/// UI ループで主画面の所有権を移すときのサイズを抑えるため、編集状態を別に確保します。
+	/// UI ループで主画面の所有権を移すときのサイズを抑えるため、編集状態を別に確保します
 	panel: Box<panel::Panel>,
 }
 
-/// WebView2 のコールバックが UI スレッドで弱参照から取得できる閲覧部です。
+/// WebView2 のコールバックが UI スレッドで弱参照から取得できる閲覧部です
 struct Browser {
-	/// WebView2 を閉じた後に破棄する親です。
+	/// WebView2 を閉じた後に破棄する親です
 	frame: Frame,
-	/// 編集中は閲覧の完了通知で状態欄と印刷ボタンを上書きしません。
+	/// 編集中は閲覧の完了通知で状態欄と印刷ボタンを上書きしません
 	editing: Cell<bool>,
-	/// 読込状態と原文のパスを表示します。
+	/// 読込状態と原文のパスを表示します
 	status: sys::HWND,
-	/// 読込成功後に有効にする印刷ボタンです。
+	/// 読込成功後に有効にする印刷ボタンです
 	print: sys::HWND,
-	/// 閲覧画面の読み込み結果です。初回の通知までは未確定です。
+	/// 閲覧画面の読み込み結果です。初回の通知までは未確定です
 	loaded: Cell<Option<bool>>,
-	/// 閉じるボタンです。
+	/// 閉じるボタンです
 	close: sys::HWND,
-	/// 初期化中の通知にも使う表示言語です。
+	/// 初期化中の通知にも使う表示言語です
 	labels: &'static Labels,
-	/// 開く時点で選択したパスです。
+	/// 開く時点で選択したパスです
 	path: PathBuf,
-	/// UI スレッドで一度だけ初期化し同じスレッドで閉じます。
+	/// UI スレッドで一度だけ初期化し同じスレッドで閉じます
 	controller: OnceCell<edge::ICoreWebView2Controller>,
 }
 
 impl Drop for Browser {
 	//------------------------------------------------------------------------------
-	/** 所有するウィンドウと OLE が有効な間にブラウザーとの接続を閉じます。 */
+	/** 所有するウィンドウと OLE が有効な間にブラウザーとの接続を閉じます */
 	//------------------------------------------------------------------------------
 	fn drop(&mut self) {
-		// 初期化前に閉じた場合は作成完了通知が未使用のコントローラーを回収する。
+		// 初期化前に閉じた場合は作成完了通知が未使用のコントローラーを回収する
 		if let Some(c) = self.controller.take() {
-			// SAFETY: 作成元の STA 上で所有するコントローラーだけを閉じる。
+			// SAFETY: 作成元の STA 上で所有するコントローラーだけを閉じる
 			unsafe {
-				// 最後の所有参照もここで破棄し、既に閉じる画面へ再試行を求めない。
+				// 最後の所有参照もここで破棄し、既に閉じる画面へ再試行を求めない
 				let _ = c.Close();
 			}
 		}
@@ -106,34 +106,34 @@ impl Drop for Browser {
 }
 
 //------------------------------------------------------------------------------
-/** 絶対パスのみを file URL に変換します。ファイル名の記号や非 ASCII は UTF-8 で符号化します。 */
+/** 絶対パスのみを file URL に変換します。ファイル名の記号や非 ASCII は UTF-8 で符号化します */
 //------------------------------------------------------------------------------
 fn url(path: &Path) -> Option<String> {
-	// プロセスの作業フォルダで対象が変わる相対指定は受け付けない。
+	// プロセスの作業フォルダで対象が変わる相対指定は受け付けない
 	if !path.is_absolute() {
 		return None;
 	}
 	let raw = path.to_str()?;
-	// 拡張 UNC の共有名を URL のホスト・共有部分に戻す。
+	// 拡張 UNC の共有名を URL のホスト・共有部分に戻す
 	let name = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
 		format!("//{rest}")
 	} else {
 		raw.strip_prefix(r"\\?\").unwrap_or(raw).to_string()
 	}
 	.replace('\\', "/");
-	// デバイス名前空間をファイル共有として解釈させない。
+	// デバイス名前空間をファイル共有として解釈させない
 	if name.starts_with("//./") {
 		return None;
 	}
-	// 共有はホスト名から、ローカルはドライブ名からパスを組み立てる。
+	// 共有はホスト名から、ローカルはドライブ名からパスを組み立てる
 	let mut out = String::from(if name.starts_with("//") {
 		"file:"
 	} else {
 		"file:///"
 	});
-	// 日本語も含め、UTF-8 の各バイトを URL の表現に変換する。
+	// 日本語も含め、UTF-8 の各バイトを URL の表現に変換する
 	for b in name.bytes() {
-		// 区切り記号と非予約文字だけをそのまま残す。
+		// 区切り記号と非予約文字だけをそのまま残す
 		if b.is_ascii_alphanumeric() || b"/:-._~".contains(&b) {
 			out.push(b as char);
 		} else {
@@ -145,13 +145,13 @@ fn url(path: &Path) -> Option<String> {
 
 impl Dialog {
 	//------------------------------------------------------------------------------
-	/** UI スレッドで `word` の操作を実行します。保存先の選択を取り消した場合は編集も履歴も変更しません。 */
+	/** UI スレッドで `word` の操作を実行します。保存先の選択を取り消した場合は編集も履歴も変更しません */
 	//------------------------------------------------------------------------------
 	fn command(&mut self, word: usize) -> io::Result<()> {
 		let pdf = &self.browser;
-		// 保存ダイアログでメッセージを処理する間、編集中の原稿を借りない。
+		// 保存ダイアログでメッセージを処理する間、編集中の原稿を借りない
 		if word == panel::SAVE {
-			// 読込前や重複した要求では保存先を尋ねず、実行中の処理を続ける。
+			// 読込前や重複した要求では保存先を尋ねず、実行中の処理を続ける
 			if pdf.editing.get()
 				&& self.panel.can_save()
 				&& let Some(target) = pdf.choose()?
@@ -161,7 +161,7 @@ impl Dialog {
 			return Ok(());
 		}
 		self.panel.command(pdf, word)?;
-		// 閲覧部と編集部のどちらを配置するかは切り替え完了後に判定する。
+		// 閲覧部と編集部のどちらを配置するかは切り替え完了後に判定する
 		if word == panel::EDIT {
 			self.arrange()?;
 		}
@@ -169,14 +169,14 @@ impl Dialog {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで閲覧用のツールバーを共通配色に合わせます。用紙の色や編集状態は保持します。 */
+	/** UI スレッドで閲覧用のツールバーを共通配色に合わせます。用紙の色や編集状態は保持します */
 	//------------------------------------------------------------------------------
 	pub(super) fn palette(&self) {
 		self.browser.palette();
 	}
 
 	//------------------------------------------------------------------------------
-	/** 親の寸法で操作欄を配置します。途中失敗時は完了した配置を残し、次のサイズ通知で再試行します。 */
+	/** 親の寸法で操作欄を配置します。途中失敗時は完了した配置を残し、次のサイズ通知で再試行します */
 	//------------------------------------------------------------------------------
 	fn arrange(&mut self) -> io::Result<()> {
 		let pdf = &self.browser;
@@ -184,7 +184,7 @@ impl Dialog {
 		let px = pdf.frame.px.max(12);
 		let top = area.bottom;
 		let left = (area.right - 8 * px).max(1);
-		// 閲覧中は非表示の入力位置や選択を変更しない。
+		// 閲覧中は非表示の入力位置や選択を変更しない
 		if pdf.editing.get() {
 			self.panel.layout(area.right, top, px)?;
 		}
@@ -198,7 +198,7 @@ impl Dialog {
 		)?;
 		place(pdf.print, left - 8 * px, top + px / 2, 7 * px, 2 * px)?;
 		place(pdf.close, left, top + px / 2, 7 * px, 2 * px)?;
-		// 初期化中なら WebView2 の生成通知側が最新の寸法を取り直す。
+		// 初期化中なら WebView2 の生成通知側が最新の寸法を取り直す
 		if let Some(controller) = pdf.controller.get() {
 			pdf.position(controller, area).map_err(io::Error::other)?;
 		}
@@ -208,7 +208,7 @@ impl Dialog {
 
 impl Browser {
 	//------------------------------------------------------------------------------
-	/** UI スレッドで原本に `-edited` を付けた別名を提案します。取消では `None`、選択に失敗するとエラーを返し、ファイルを作成しません。 */
+	/** UI スレッドで原本に `-edited` を付けた別名を提案します。取消では `None`、選択に失敗するとエラーを返し、ファイルを作成しません */
 	//------------------------------------------------------------------------------
 	fn choose(&self) -> io::Result<Option<PathBuf>> {
 		let mut stem = self.path.file_stem().unwrap_or_default().to_owned();
@@ -218,17 +218,17 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 親の UI スレッドで操作失敗を状態欄に通知します。既に反映された編集操作は取り消しません。 */
+	/** 親の UI スレッドで操作失敗を状態欄に通知します。既に反映された編集操作は取り消しません */
 	//------------------------------------------------------------------------------
 	fn edit_error(&self) {
-		// SAFETY: 状態欄と同じ UI スレッドで終端付きの文言を同期中だけ渡す。
+		// SAFETY: 状態欄と同じ UI スレッドで終端付きの文言を同期中だけ渡す
 		unsafe {
 			wm::SetWindowTextW(self.status, wide(self.labels.pdf_write_error).as_ptr());
 		}
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドの通知で読み込みの成否 `ok` を記録します。編集中は閲覧に戻るまで表示を保留します。 */
+	/** UI スレッドの通知で読み込みの成否 `ok` を記録します。編集中は閲覧に戻るまで表示を保留します */
 	//------------------------------------------------------------------------------
 	fn tell(&self, ok: bool) {
 		self.loaded.set(Some(ok));
@@ -236,40 +236,40 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで原本の読込状況を反映し、編集時は印刷を無効にして編集用の状態欄を保ちます。 */
+	/** UI スレッドで原本の読込状況を反映し、編集時は印刷を無効にして編集用の状態欄を保ちます */
 	//------------------------------------------------------------------------------
 	fn refresh(&self) {
 		let editing = self.editing.get();
-		// SAFETY: 親と同じスレッドのボタンへ有効状態だけを渡し、編集状態を参照しない。
+		// SAFETY: 親と同じスレッドのボタンへ有効状態だけを渡し、編集状態を参照しない
 		unsafe {
 			kb::EnableWindow(
 				self.print,
 				i32::from(!editing && self.loaded.get() == Some(true)),
 			);
 		}
-		// 編集中の表示は保存やプレビューの進捗に使う。
+		// 編集中の表示は保存やプレビューの進捗に使う
 		if editing {
 			return;
 		}
-		// 編集から戻った時点で届いている最終結果を表示する。
+		// 編集から戻った時点で届いている最終結果を表示する
 		let text = match self.loaded.get() {
 			Some(true) => wide(&self.path.to_string_lossy()),
 			Some(false) => wide(self.labels.pdf_failed),
 			None => wide(self.labels.loading),
 		};
-		// SAFETY: 同一 UI スレッドの子に同期呼び出し中だけ文字列を渡す。
+		// SAFETY: 同一 UI スレッドの子に同期呼び出し中だけ文字列を渡す
 		unsafe {
 			wm::SetWindowTextW(self.status, text.as_ptr());
 		}
 	}
 
 	//------------------------------------------------------------------------------
-	/** WebView2 の印刷画面を開きます。確定までは送信せず、失敗時も閲覧を継続します。 */
+	/** WebView2 の印刷画面を開きます。確定までは送信せず、失敗時も閲覧を継続します */
 	//------------------------------------------------------------------------------
 	fn print(&self) {
-		// SAFETY: 作成した STA 内で有効なコントローラーだけを使い、エラー表示は同期中にコピーされる。
+		// SAFETY: 作成した STA 内で有効なコントローラーだけを使い、エラー表示は同期中にコピーされる
 		unsafe {
-			// 読込完了前や編集中の印刷を避け、受付失敗時だけ状態欄で案内する。
+			// 読込完了前や編集中の印刷を避け、受付失敗時だけ状態欄で案内する
 			if kb::IsWindowEnabled(self.print) != 0
 				&& let Some(controller) = self.controller.get()
 				&& controller
@@ -284,18 +284,18 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 共通配色に合わせて PDF ツールバーの色を更新します。文書の用紙色は保持します。 */
+	/** 共通配色に合わせて PDF ツールバーの色を更新します。文書の用紙色は保持します */
 	//------------------------------------------------------------------------------
 	fn palette(&self) {
-		// 作成前の変更は初期化時の配色取得に任せる。
+		// 作成前の変更は初期化時の配色取得に任せる
 		if let Some(controller) = self.controller.get() {
-			// アプリの選択を WebView2 のツールバーにも反映する。
+			// アプリの選択を WebView2 のツールバーにも反映する
 			let color = if theme::dark() {
 				edge::COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
 			} else {
 				edge::COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
 			};
-			// SAFETY: 同一 STA 上で取得したプロファイルだけを使う。未対応環境は標準色を維持する。
+			// SAFETY: 同一 STA 上で取得したプロファイルだけを使う。未対応環境は標準色を維持する
 			unsafe {
 				let _ = controller
 					.CoreWebView2()
@@ -307,11 +307,11 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで親の下端に操作欄を確保し、本文の矩形を画素単位で返します。照会失敗時は配置を変えません。 */
+	/** UI スレッドで親の下端に操作欄を確保し、本文の矩形を画素単位で返します。照会失敗時は配置を変えません */
 	//------------------------------------------------------------------------------
 	fn viewport(&self) -> io::Result<RECT> {
 		let mut area = sys::RECT::default();
-		// SAFETY: 同一スレッドで有効な親の寸法を書き込み可能な領域に取得する。
+		// SAFETY: 同一スレッドで有効な親の寸法を書き込み可能な領域に取得する
 		check(unsafe { wm::GetClientRect(self.frame.handle, &mut area) })?;
 		let px = self.frame.px.max(12);
 		Ok(RECT {
@@ -323,10 +323,10 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 同じ STA の `controller` に表示状態と本文の画素範囲 `area` を順に適用し、失敗した段階で終了します。 */
+	/** 同じ STA の `controller` に表示状態と本文の画素範囲 `area` を順に適用し、失敗した段階で終了します */
 	//------------------------------------------------------------------------------
 	fn position(&self, controller: &edge::ICoreWebView2Controller, area: RECT) -> ComResult<()> {
-		// SAFETY: 親と同じ STA に所属する閲覧部へ、編集状態の値と親のクライアント座標だけを渡す。
+		// SAFETY: 親と同じ STA に所属する閲覧部へ、編集状態の値と親のクライアント座標だけを渡す
 		unsafe {
 			controller.SetIsVisible(!self.editing.get())?;
 			controller.SetBounds(area)
@@ -334,7 +334,7 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 専用プロファイルを指定し、非同期で表示部を作成します。閉じた画面の通知は無視します。 */
+	/** 専用プロファイルを指定し、非同期で表示部を作成します。閉じた画面の通知は無視します */
 	//------------------------------------------------------------------------------
 	fn start(self: &Rc<Self>, lang: &str) -> ComResult<()> {
 		let path = std::env::var_os("LOCALAPPDATA")
@@ -346,12 +346,12 @@ impl Browser {
 		let weak = Rc::downgrade(self);
 		let ready = web::CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
 			move |status, env| {
-				// 作成待ちの間に親を閉じた場合は閲覧部を作らない。
+				// 作成待ちの間に親を閉じた場合は閲覧部を作らない
 				if let Some(owner) = weak.upgrade() {
 					let result = status
 						.and_then(|_| env.ok_or(windows::Win32::Foundation::E_FAIL.into()))
 						.and_then(|env| owner.create_controller(&env));
-					// 後続の作成通知を待てない失敗もここで案内する。
+					// 後続の作成通知を待てない失敗もここで案内する
 					if result.is_err() {
 						owner.tell(false);
 					}
@@ -361,7 +361,7 @@ impl Browser {
 		));
 		let options: edge::ICoreWebView2EnvironmentOptions =
 			web::CoreWebView2EnvironmentOptions::default().into();
-		// SAFETY: OLE 初期化済みの UI スレッドで環境に設定とコールバックの参照を渡す。
+		// SAFETY: OLE 初期化済みの UI スレッドで環境に設定とコールバックの参照を渡す
 		unsafe {
 			options.SetLanguage(&HSTRING::from(lang))?;
 			edge::CreateCoreWebView2EnvironmentWithOptions(
@@ -374,21 +374,21 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 有効な環境 env に子の作成を依頼し、完了前に閉じられた場合は生成物だけを解放します。 */
+	/** 有効な環境 env に子の作成を依頼し、完了前に閉じられた場合は生成物だけを解放します */
 	//------------------------------------------------------------------------------
 	fn create_controller(self: &Rc<Self>, env: &edge::ICoreWebView2Environment) -> ComResult<()> {
 		let weak = Rc::downgrade(self);
 		let ready = web::CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
 			move |status, c| {
-				// この閲覧部がまだ親を所有していれば作成結果を受け取る。
+				// この閲覧部がまだ親を所有していれば作成結果を受け取る
 				if let Some(owner) = weak.upgrade() {
-					// コントローラーの取得と通知登録のどちらの失敗も読込失敗として扱う。
+					// コントローラーの取得と通知登録のどちらの失敗も読込失敗として扱う
 					if status.is_err() || c.is_none_or(|c| owner.attach(c).is_err()) {
 						owner.tell(false);
 					}
-				// 親の終了後に届いたコントローラーを未使用のまま残さない。
+				// 親の終了後に届いたコントローラーを未使用のまま残さない
 				} else if let Some(c) = c {
-					// SAFETY: 作成通知の STA で未使用のコントローラーを一度だけ閉じる。
+					// SAFETY: 作成通知の STA で未使用のコントローラーを一度だけ閉じる
 					unsafe {
 						let _ = c.Close();
 					}
@@ -396,28 +396,28 @@ impl Browser {
 				Ok(())
 			},
 		));
-		// SAFETY: 親はこの呼び出し中有効で、通知先の寿命は弱参照で照合する。
+		// SAFETY: 親はこの呼び出し中有効で、通知先の寿命は弱参照で照合する
 		unsafe { env.CreateCoreWebView2Controller(HWND(self.frame.handle), &ready) }
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで表示範囲と入力制限を設定し、選択した一件だけを開きます。失敗時も親が子を回収します。 */
+	/** UI スレッドで表示範囲と入力制限を設定し、選択した一件だけを開きます。失敗時も親が子を回収します */
 	//------------------------------------------------------------------------------
 	fn attach(self: &Rc<Self>, controller: edge::ICoreWebView2Controller) -> ComResult<()> {
 		let fail = windows::Win32::Foundation::E_FAIL;
 		let uri = url(&self.path).ok_or(fail)?;
 		self.controller.set(controller.clone()).map_err(|_| fail)?;
-		// 生成通知が編集操作へ再入しても、編集中の子は配置し直さない。
+		// 生成通知が編集操作へ再入しても、編集中の子は配置し直さない
 		self.position(&controller, self.viewport().map_err(|_| fail)?)?;
 		self.palette();
 		let weak = Rc::downgrade(self);
 		let done = web::NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-			// 別の文書を開いてから届いた古い読込結果を捨てる。
+			// 別の文書を開いてから届いた古い読込結果を捨てる
 			if let Some(owner) = weak.upgrade() {
 				let mut ok = windows_core::BOOL::default();
-				// 成否を受け取れない場合は印刷を有効にしない。
+				// 成否を受け取れない場合は印刷を有効にしない
 				if let Some(a) = args {
-					// SAFETY: 通知引数を同期中だけ参照し、成功フラグの出力領域を貸す。
+					// SAFETY: 通知引数を同期中だけ参照し、成功フラグの出力領域を貸す
 					unsafe {
 						a.IsSuccess(&mut ok)?;
 					}
@@ -428,15 +428,15 @@ impl Browser {
 		}));
 		let weak = Rc::downgrade(self);
 		let key = web::AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
-			// 親が存続し、キー情報を取得できる通知だけを処理する。
+			// 親が存続し、キー情報を取得できる通知だけを処理する
 			if let (Some(owner), Some(a)) = (weak.upgrade(), args) {
 				let mut vk = 0;
 				let mut kind = edge::COREWEBVIEW2_KEY_EVENT_KIND::default();
-				// SAFETY: 通知中だけキー情報を読み取り、破棄は外側の入力ループに依頼する。
+				// SAFETY: 通知中だけキー情報を読み取り、破棄は外側の入力ループに依頼する
 				unsafe {
 					a.VirtualKey(&mut vk)?;
 					a.KeyEventKind(&mut kind)?;
-					// Esc の押下だけで閉じる処理を予約し、キーを離したときに重複させない。
+					// Esc の押下だけで閉じる処理を予約し、キーを離したときに重複させない
 					if vk == u32::from(kb::VK_ESCAPE)
 						&& kind == edge::COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
 					{
@@ -449,11 +449,11 @@ impl Browser {
 		}));
 		let first = Cell::new(true);
 		let navigation = web::NavigationStartingEventHandler::create(Box::new(move |_, args| {
-			// 初回の原本表示に続く別ページへの移動を止める。
+			// 初回の原本表示に続く別ページへの移動を止める
 			if let Some(a) = args
 				&& !first.replace(false)
 			{
-				// SAFETY: 最初の文書以外のリンクへの移動を同期中に取り消す。
+				// SAFETY: 最初の文書以外のリンクへの移動を同期中に取り消す
 				unsafe {
 					a.SetCancel(true)?;
 				}
@@ -461,9 +461,9 @@ impl Browser {
 			Ok(())
 		}));
 		let popup = web::NewWindowRequestedEventHandler::create(Box::new(|_, args| {
-			// 原文から別のウィンドウを開かせない。
+			// 原文から別のウィンドウを開かせない
 			if let Some(a) = args {
-				// SAFETY: 有効な要求オブジェクトを同じ STA の通知中だけ処理する。
+				// SAFETY: 有効な要求オブジェクトを同じ STA の通知中だけ処理する
 				unsafe {
 					a.SetHandled(true)?;
 				}
@@ -471,7 +471,7 @@ impl Browser {
 			Ok(())
 		}));
 		let mut token = 0;
-		// SAFETY: 全参照は作成元 STA で使用し、イベントは Close でまとめて解除される。選択とコピーは標準機能を利用する。
+		// SAFETY: 全参照は作成元 STA で使用し、イベントは Close でまとめて解除される。選択とコピーは標準機能を利用する
 		unsafe {
 			let view = controller.CoreWebView2()?;
 			let settings = view.Settings()?;
@@ -497,7 +497,7 @@ impl Browser {
 //------------------------------------------------------------------------------
 /**
  * `parent` の UI スレッドで `path` と翻訳 `t` を保持する非表示の PDF 画面を作ります。
- * 初期の幅・高さは画素単位です。文書の読み込みは開始せず、生成失敗時は作成済みの子も破棄します。
+ * 初期の幅・高さは画素単位です。文書の読み込みは開始せず、生成失敗時は作成済みの子も破棄します
  */
 //------------------------------------------------------------------------------
 fn create(
@@ -529,7 +529,7 @@ fn create(
 		PRINT,
 	)?;
 	let close = frame::child(&frame, w!("BUTTON"), t.viewer_close, wm::WS_TABSTOP, CLOSE)?;
-	// SAFETY: 作成直後の親だけにサイズ変更枠を追加する。
+	// SAFETY: 作成直後の親だけにサイズ変更枠を追加する
 	unsafe {
 		let style = wm::GetWindowLongW(owner, wm::GWL_STYLE) as u32
 			| wm::WS_THICKFRAME
@@ -564,10 +564,10 @@ fn create(
 }
 
 //------------------------------------------------------------------------------
-/** `ui` で選んだ絶対パス `path` を別画面に開きます。生成や読込開始の失敗時は以前の閲覧画面を保持します。 */
+/** `ui` で選んだ絶対パス `path` を別画面に開きます。生成や読込開始の失敗時は以前の閲覧画面を保持します */
 //------------------------------------------------------------------------------
 pub(super) fn open(ui: &mut Screen, path: PathBuf) -> io::Result<()> {
-	// 保存中の文書や破棄を取り消した文書を差し替えない。
+	// 保存中の文書や破棄を取り消した文書を差し替えない
 	if !can_close(ui) {
 		return Ok(());
 	}
@@ -583,7 +583,7 @@ pub(super) fn open(ui: &mut Screen, path: PathBuf) -> io::Result<()> {
 		.start(ui.layout.language.code())
 		.map_err(io::Error::other)?;
 	ui.pdf = Some(dialog);
-	// SAFETY: 親の所有権が主画面に移った後で表示する。
+	// SAFETY: 親の所有権が主画面に移った後で表示する
 	unsafe {
 		wm::ShowWindow(owner, crate::win32::viewer_size::Kind::Pdf.prepare(owner));
 	}
@@ -591,12 +591,12 @@ pub(super) fn open(ui: &mut Screen, path: PathBuf) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** 新しい文書を開く前や終了時、未保存の変更を確認し、保存中の画面を保護します。 */
+/** 新しい文書を開く前や終了時、未保存の変更を確認し、保存中の画面を保護します */
 //------------------------------------------------------------------------------
 pub(super) fn can_close(ui: &Screen) -> bool {
-	// PDF 画面のない主画面は破棄確認の対象外とする。
+	// PDF 画面のない主画面は破棄確認の対象外とする
 	let Some(pdf) = &ui.pdf else { return true };
-	// 未回収の保存結果を残したまま終了しない。
+	// 未回収の保存結果を残したまま終了しない
 	if pdf.panel.saving() {
 		return false;
 	}
@@ -611,19 +611,19 @@ pub(super) fn can_close(ui: &Screen) -> bool {
 }
 
 //------------------------------------------------------------------------------
-/** 編集作業の終了を監視し、保存先が表示中なら一覧を更新します。 */
+/** 編集作業の終了を監視し、保存先が表示中なら一覧を更新します */
 //------------------------------------------------------------------------------
 pub(super) fn poll(ui: &mut Screen) {
-	// 編集部は UI ループが所有し、閲覧部の非同期通知には貸し出さない。
+	// 編集部は UI ループが所有し、閲覧部の非同期通知には貸し出さない
 	let Some(pdf) = &mut ui.pdf else { return };
 	let result = pdf.panel.poll(&pdf.browser);
-	// 新しい PDF の保存先が返された場合だけ一覧に反映し、編集部の更新失敗は状態欄で知らせる。
+	// 新しい PDF の保存先が返された場合だけ一覧に反映し、編集部の更新失敗は状態欄で知らせる
 	match result {
 		Ok(Some(path)) => {
 			let _ = super::reconcile(ui, path.parent(), None);
 		}
 		Err(_) => {
-			// SAFETY: 有効な子へ同期呼び出し中だけメッセージ文字列を渡します。
+			// SAFETY: 有効な子へ同期呼び出し中だけメッセージ文字列を渡します
 			unsafe {
 				wm::SetWindowTextW(
 					pdf.browser.status,
@@ -636,26 +636,26 @@ pub(super) fn poll(ui: &mut Screen) {
 }
 
 //------------------------------------------------------------------------------
-/** 同じ UI スレッドで取得した配送先 `target` が `owner` 自身またはその子のとき真を返します。 */
+/** 同じ UI スレッドで取得した配送先 `target` が `owner` 自身またはその子のとき真を返します */
 //------------------------------------------------------------------------------
 fn owns_input(owner: sys::HWND, target: sys::HWND) -> bool {
-	// SAFETY: 親と入力通知の宛先を同期照会し、ハンドルを保持しない。
+	// SAFETY: 親と入力通知の宛先を同期照会し、ハンドルを保持しない
 	owner == target || unsafe { wm::IsChild(owner, target) } != 0
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで取り出した入力メッセージに対応する Ctrl キーが押されていれば真を返します。 */
+/** UI スレッドで取り出した入力メッセージに対応する Ctrl キーが押されていれば真を返します */
 //------------------------------------------------------------------------------
 fn control_pressed() -> bool {
-	// SAFETY: 入力を取り出したスレッドで仮想キーの押下状態だけを参照する。
+	// SAFETY: 入力を取り出したスレッドで仮想キーの押下状態だけを参照する
 	unsafe { kb::GetKeyState(i32::from(kb::VK_CONTROL)) < 0 }
 }
 
 //------------------------------------------------------------------------------
-/** 親と同じ UI スレッドで `msg` を一度だけ配送します。同期通知が戻るまで編集状態を借りません。 */
+/** 親と同じ UI スレッドで `msg` を一度だけ配送します。同期通知が戻るまで編集状態を借りません */
 //------------------------------------------------------------------------------
 fn dispatch(msg: &wm::MSG) {
-	// SAFETY: 入力ループで取り出した未配送のメッセージを取得元のスレッドで処理する。
+	// SAFETY: 入力ループで取り出した未配送のメッセージを取得元のスレッドで処理する
 	unsafe {
 		wm::TranslateMessage(msg);
 		wm::DispatchMessageW(msg);
@@ -663,30 +663,30 @@ fn dispatch(msg: &wm::MSG) {
 }
 
 //------------------------------------------------------------------------------
-/** UI ループで `ui` の PDF 画面が `msg` を消費した場合に真を返します。保存や編集の失敗時は画面を維持します。 */
+/** UI ループで `ui` の PDF 画面が `msg` を消費した場合に真を返します。保存や編集の失敗時は画面を維持します */
 //------------------------------------------------------------------------------
 pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
-	// 閲覧画面がなければ他の画面へ配送する。
+	// 閲覧画面がなければ他の画面へ配送する
 	let Some(pdf) = &mut ui.pdf else { return false };
 	let owner = pdf.browser.frame.handle;
-	// この親のサイズ変更だけを処理する。
+	// この親のサイズ変更だけを処理する
 	if msg.hwnd == owner && msg.message == frame::RESIZE {
-		// 次のサイズ通知で再配置できるためドラッグ中にエラー画面を出さない。
+		// 次のサイズ通知で再配置できるためドラッグ中にエラー画面を出さない
 		let _ = pdf.arrange();
 		return true;
 	}
-	// 別ウィンドウの同じ操作番号に応答しない。
+	// 別ウィンドウの同じ操作番号に応答しない
 	if msg.hwnd == owner && msg.message == frame::COMMAND {
-		// 閉じる操作の確認と印刷は編集用ボタンの処理から分離する。
+		// 閉じる操作の確認と印刷は編集用ボタンの処理から分離する
 		match msg.wParam {
 			CLOSE => {
-				// 保存中や破棄の取消時は元のウィンドウに戻る。
+				// 保存中や破棄の取消時は元のウィンドウに戻る
 				if can_close(ui) {
 					ui.pdf = None;
 				}
 			}
 			word if panel::handles(word) => {
-				// 操作失敗後も入力欄と原稿を保持して再試行を可能にする。
+				// 操作失敗後も入力欄と原稿を保持して再試行を可能にする
 				if pdf.command(word).is_err() {
 					pdf.browser.edit_error();
 				}
@@ -696,12 +696,12 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 		}
 		return true;
 	}
-	// IME の変換確定・取消は PDF の確定・終了に使わず、入力欄へ一度だけ配送する。
+	// IME の変換確定・取消は PDF の確定・終了に使わず、入力欄へ一度だけ配送する
 	if pdf.browser.editing.get() && pdf.panel.ime_key(msg) {
 		dispatch(msg);
 		return true;
 	}
-	// 直接編集で処理しなかった入力だけを閲覧側に送る。
+	// 直接編集で処理しなかった入力だけを閲覧側に送る
 	match pdf.panel.input_message(&pdf.browser, msg) {
 		Ok(true) => return true,
 		Err(_) => {
@@ -710,15 +710,15 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 		}
 		Ok(false) => (),
 	}
-	// 他のツールや主画面へのキー操作を奪わない。
+	// 他のツールや主画面へのキー操作を奪わない
 	if matches!(msg.message, wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN) && owns_input(owner, msg.hwnd) {
-		// 直接編集で使わなかった Esc だけを閉じる操作とする。
+		// 直接編集で使わなかった Esc だけを閉じる操作とする
 		if msg.wParam == usize::from(kb::VK_ESCAPE) {
-			// ボタンと同じ破棄確認を経てから画面を手放す。
+			// ボタンと同じ破棄確認を経てから画面を手放す
 			if can_close(ui) {
 				ui.pdf = None;
 			}
-		// P 単独は入力欄へ残し、Ctrl と組み合わせたときだけ印刷する。
+		// P 単独は入力欄へ残し、Ctrl と組み合わせたときだけ印刷する
 		} else if msg.wParam == usize::from(b'P') && control_pressed() {
 			pdf.browser.print();
 		} else {

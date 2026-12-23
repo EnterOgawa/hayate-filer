@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: activate.rs
- * - 概要: ファイルの種類から開く方法を決定します。
- * - バージョン: 01.08.00
+ * - 概要: ファイルの種類から開く方法を決定します
+ * - バージョン: 01.08.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -34,27 +34,27 @@ use super::{
 	list, markdown, pdf_viewer, rename, status, viewer,
 };
 
-/// ファイルを表示する担当です。
+/// ファイルを表示する担当です
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Handler {
-	/// 内容の閲覧と選択コピーに対応する書庫です。
+	/// 内容の閲覧と選択コピーに対応する書庫です
 	Archive,
-	/// アプリ内で閲覧する画像です。
+	/// アプリ内で閲覧する画像です
 	Image,
-	/// Windows 標準のデコーダーで再生する動画と音声です。
+	/// Windows 標準のデコーダーで再生する動画と音声です
 	Media,
-	/// 読み取り専用で整形する Markdown 文書です。
+	/// 読み取り専用で整形する Markdown 文書です
 	Markdown,
-	/// テキスト選択に対応した PDF 文書です。
+	/// テキスト選択に対応した PDF 文書です
 	Pdf,
-	/// サイトの入口を専用エディターで開きます。
+	/// サイトの入口を専用エディターで開きます
 	Html,
-	/// Windows の既定アプリへ渡す項目です。
+	/// Windows の既定アプリへ渡す項目です
 	Associated,
 }
 
 //------------------------------------------------------------------------------
-/** ファイル名と拡張子で処理先を決めます。読込失敗時に別のアプリを重ねて起動しません。 */
+/** ファイル名と拡張子で処理先を決めます。読込失敗時に別のアプリを重ねて起動しません */
 //------------------------------------------------------------------------------
 pub(super) fn handler(path: &Path) -> Handler {
 	// サイトの入口から編集用のルートを確定する
@@ -92,7 +92,7 @@ pub(super) fn handler(path: &Path) -> Handler {
 /**
  * 一覧で実際に操作した一件を開きます。空欄、複数選択、キーの自動反復は無視します。
  * 貼り付け中の関連付け起動は opening に渡し、書庫の操作は jobs の完了後に受け付けます。
- * UI スレッドで選択確定後に呼び出し、起動要求に失敗しても一覧を変更しません。
+ * UI スレッドで選択確定後に呼び出し、起動要求に失敗しても一覧を変更しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn file(
@@ -112,7 +112,7 @@ pub(super) fn file(
 	if entry.is_dir || (msg.message == wm::WM_KEYDOWN && msg.lParam & (1 << 30) != 0) {
 		return Ok(());
 	}
-	// SAFETY: 現在の UI スレッドが所有する表示中の一覧から選択数を取得する。
+	// SAFETY: 現在の UI スレッドが所有する表示中の一覧から選択数を取得する
 	if unsafe { wm::SendMessageW(pane.list, cc::LVM_GETSELECTEDCOUNT, 0, 0) } != 1 {
 		return Ok(());
 	}
@@ -125,7 +125,7 @@ pub(super) fn file(
 			},
 			..Default::default()
 		};
-		// SAFETY: 一覧のクライアント座標を指定し、同期呼び出し中だけ出力領域を貸す。
+		// SAFETY: 一覧のクライアント座標を指定し、同期呼び出し中だけ出力領域を貸す
 		if unsafe { wm::SendMessageW(pane.list, cc::LVM_SUBITEMHITTEST, 0, &raw mut hit as isize) }
 			!= row as isize
 		{
@@ -185,7 +185,7 @@ pub(super) fn file(
 /**
  * 専用 STA で絶対パス一件を Windows の既定動作に渡します。
  * パスをコマンド文字列に連結せず、関連付けがない場合や起動失敗は呼び出し元へ返します。
- * 外部アプリの終了は待たず、プロセスハンドルも取得しません。
+ * 外部アプリの終了は待たず、プロセスハンドルも取得しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn associated(paths: &[PathBuf]) -> io::Result<()> {
@@ -205,7 +205,7 @@ pub(super) fn associated(paths: &[PathBuf]) -> io::Result<()> {
 		nShow: wm::SW_SHOWNORMAL,
 		..Default::default()
 	};
-	// SAFETY: OLE 初期化済みの STA で、終端付きの絶対パスを同期引き渡しの完了まで保持する。
+	// SAFETY: OLE 初期化済みの STA で、終端付きの絶対パスを同期引き渡しの完了まで保持する
 	if unsafe { Shell::ShellExecuteExW(&mut info) } == 0 {
 		return Err(io::Error::last_os_error());
 	}

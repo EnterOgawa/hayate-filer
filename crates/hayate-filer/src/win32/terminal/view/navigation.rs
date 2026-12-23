@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: navigation.rs
- * - 概要: SSH 端末の一覧から青色のフォルダ名を取り出し、シェル入力を組み立てます。
- * - バージョン: 01.00.00
+ * - 概要: SSH 端末の一覧から青色のフォルダ名を取り出し、シェル入力を組み立てます
+ * - バージョン: 01.00.01
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -23,7 +23,7 @@ use super::View;
 use vt100::{Color, Screen};
 
 //------------------------------------------------------------------------------
-/** 通常画面の Bash 形式のプロンプトを検査し、空欄または cd だけの行に補う文字列を返します。 */
+/** 通常画面の Bash 形式のプロンプトを検査し、空欄または cd だけの行に補う文字列を返します */
 //------------------------------------------------------------------------------
 fn prefix(screen: &Screen) -> Option<&'static str> {
 	let (row, col) = screen.cursor_position();
@@ -62,7 +62,7 @@ fn prefix(screen: &Screen) -> Option<&'static str> {
 
 impl View {
 	//------------------------------------------------------------------------------
-	/** 表示中の座標 x、y が同一行の青い名前なら、単一引数で相対移動する入力を返します。判定不能時は入力しません。 */
+	/** 表示中の座標 x、y が同一行の青い名前なら、単一引数で相対移動する入力を返します。判定不能時は入力しません */
 	//------------------------------------------------------------------------------
 	pub(in crate::win32::terminal) fn directory_command(&self, x: i32, y: i32) -> Option<Vec<u8>> {
 		let screen = self.parser.screen();
@@ -81,7 +81,7 @@ impl View {
 				c.has_contents() && matches!(c.fgcolor(), Color::Idx(4 | 12)) && !c.inverse()
 			})
 		};
-		// 全角の右半分も、左のセルと同じ文字を指す。
+		// 全角の右半分も、左のセルと同じ文字を指す
 		if screen.cell(row, start)?.is_wide_continuation() {
 			start = start.checked_sub(1)?;
 		}
@@ -106,7 +106,7 @@ impl View {
 		}
 		let raw = screen.contents_between(row, start, row, end);
 		let name = raw.strip_suffix('/').unwrap_or(&raw);
-		// ls が空白を含む名前に付ける外側の引用符だけを取り除く。
+		// ls が空白を含む名前に付ける外側の引用符だけを取り除く
 		let name = name
 			.strip_prefix('\'')
 			.and_then(|s| s.strip_suffix('\''))
@@ -118,7 +118,7 @@ impl View {
 		{
 			return None;
 		}
-		// ./ で CDPATH とオプション解釈を避け、引用符を含む名前もシェルの一引数に限定する。
+		// ./ で CDPATH とオプション解釈を避け、引用符を含む名前もシェルの一引数に限定する
 		Some(format!("{prefix}'./{}'\r", name.replace('\'', "'\\''")).into_bytes())
 	}
 }

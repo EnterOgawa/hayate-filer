@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: window.rs
- * - 概要: バイナリエディターの表示部品と入力を主画面から分離します。
- * - バージョン: 01.04.00
+ * - 概要: バイナリエディターの表示部品と入力を主画面から分離します
+ * - バージョン: 01.04.01
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -39,7 +39,7 @@ const UNDO: usize = 1304;
 const REDO: usize = 1309;
 
 //------------------------------------------------------------------------------
-/** 編集画面の Ctrl との組み合わせをボタンと共通の操作番号に変換します。 */
+/** 編集画面の Ctrl との組み合わせをボタンと共通の操作番号に変換します */
 //------------------------------------------------------------------------------
 fn shortcut(code: u16, ctrl: bool) -> Option<usize> {
 	match (ctrl, code) {
@@ -52,41 +52,41 @@ fn shortcut(code: u16, ctrl: bool) -> Option<usize> {
 }
 
 
-/// 編集画面のハンドルはすべて同一 UI スレッドで生成し、親の破棄で解放します。
+/// 編集画面のハンドルはすべて同一 UI スレッドで生成し、親の破棄で解放します
 pub(super) struct Window {
-	/// 子とフォントの所有者です。
+	/// 子とフォントの所有者です
 	pub frame: frame::Frame,
-	/// 表示と移動で共有する可視行数・列数です。
+	/// 表示と移動で共有する可視行数・列数です
 	pub layout: grid::Layout,
-	/// 16進数と文字列を描画する子です。
+	/// 16進数と文字列を描画する子です
 	pub grid: HWND,
-	/// ジャンプ先の入力欄です。
+	/// ジャンプ先の入力欄です
 	address: HWND,
-	/// アドレスの見出しです。
+	/// アドレスの見出しです
 	label: HWND,
-	/// 入力した位置へ移動するボタンです。
+	/// 入力した位置へ移動するボタンです
 	go: HWND,
-	/// 明示的な保存要求です。
+	/// 明示的な保存要求です
 	save: HWND,
-	/// 最後に変更したバイトを戻します。
+	/// 最後に変更したバイトを戻します
 	undo: HWND,
-	/// 取り消した入力を再適用するボタンです。
+	/// 取り消した入力を再適用するボタンです
 	redo: HWND,
-	/// 状態とエラーの表示欄です。
+	/// 状態とエラーの表示欄です
 	status: HWND,
-	/// 入力方法の案内です。
+	/// 入力方法の案内です
 	hint: HWND,
-	/// 基数の案内です。
+	/// 基数の案内です
 	base: HWND,
-	/// 変更マークを除いたタイトルです。
+	/// 変更マークを除いたタイトルです
 	title: String,
 }
 
 //------------------------------------------------------------------------------
-/** UI 所有の control に text を同期的に表示します。渡した文字列は呼び出し後に破棄します。 */
+/** UI 所有の control に text を同期的に表示します。渡した文字列は呼び出し後に破棄します */
 //------------------------------------------------------------------------------
 fn set_text(control: HWND, text: &str) {
-	// SAFETY: 呼び出し中だけ終端付き UTF-16 を貸し、コントロール側で複製する。
+	// SAFETY: 呼び出し中だけ終端付き UTF-16 を貸し、コントロール側で複製する
 	unsafe {
 		wm::SetWindowTextW(control, wide(text).as_ptr());
 	}
@@ -94,7 +94,7 @@ fn set_text(control: HWND, text: &str) {
 
 impl Window {
 	//------------------------------------------------------------------------------
-	/** ui を所有者として path の編集画面を作ります。失敗時は生成済みの子ごと親を破棄します。 */
+	/** ui を所有者として path の編集画面を作ります。失敗時は生成済みの子ごと親を破棄します */
 	//------------------------------------------------------------------------------
 	pub fn new(ui: &Screen, path: &Path) -> io::Result<Self> {
 		let t = ui.layout.language.labels();
@@ -107,7 +107,7 @@ impl Window {
 		);
 		let u = ui.frame.px.max(12);
 		let frame = frame::popup(&ui.frame, "HayateFiler.Hex", &title, 66 * u, 44 * u)?;
-		// SAFETY: 作成した親の通常のサイズ変更を許し、主画面が所有するアイコンを借用する。
+		// SAFETY: 作成した親の通常のサイズ変更を許し、主画面が所有するアイコンを借用する
 		unsafe {
 			let hwnd = frame.handle;
 			let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
@@ -129,7 +129,7 @@ impl Window {
 					| wm::SWP_NOACTIVATE
 					| wm::SWP_FRAMECHANGED,
 			);
-			// 主画面のアイコンを借りられるときだけ編集画面にも設定する。
+			// 主画面のアイコンを借りられるときだけ編集画面にも設定する
 			if let Some(icons) = &ui.icons {
 				wm::SendMessageW(
 					hwnd,
@@ -149,7 +149,7 @@ impl Window {
 			wm::WS_BORDER | wm::WS_TABSTOP | wm::ES_AUTOHSCROLL as u32,
 			ADDRESS,
 		)?;
-		// SAFETY: この入力欄に貼り付けても読み取り用配列を超えないようにする。
+		// SAFETY: この入力欄に貼り付けても読み取り用配列を超えないようにする
 		unsafe {
 			wm::SendMessageW(address, cc::EM_SETLIMITTEXT, 48, 0);
 		}
@@ -181,11 +181,11 @@ impl Window {
 	}
 
 	//------------------------------------------------------------------------------
-	/** クライアント領域に合わせてツール列とグリッドを配置します。失敗時にデータは変更しません。 */
+	/** クライアント領域に合わせてツール列とグリッドを配置します。失敗時にデータは変更しません */
 	//------------------------------------------------------------------------------
 	fn arrange(&mut self) -> io::Result<()> {
 		let mut rect = RECT::default();
-		// SAFETY: UI 所有の親から呼び出し元の矩形へ書き出す。
+		// SAFETY: UI 所有の親から呼び出し元の矩形へ書き出す
 		frame::check(unsafe { wm::GetClientRect(self.frame.handle, &mut rect) })?;
 		let u = self.frame.px.max(12);
 		let w = rect.right;
@@ -216,18 +216,18 @@ impl Window {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 非表示または最小化中なら元に戻し、グリッドへ入力を移します。 */
+	/** 非表示または最小化中なら元に戻し、グリッドへ入力を移します */
 	//------------------------------------------------------------------------------
 	pub fn focus(&self) {
-		// SAFETY: 生成済みの親と同一スレッドのグリッドだけにフォーカスを設定する。
+		// SAFETY: 生成済みの親と同一スレッドのグリッドだけにフォーカスを設定する
 		unsafe {
 			let h = self.frame.handle;
 			wm::ShowWindow(
 				h,
-				// 初回表示だけ種類別の外寸を適用する。
+				// 初回表示だけ種類別の外寸を適用する
 				if wm::IsWindowVisible(h) == 0 {
 					crate::win32::viewer_size::Kind::Hex.prepare(h)
-				// 最小化した既存の画面は現在の寸法に戻す。
+				// 最小化した既存の画面は現在の寸法に戻す
 				} else if wm::IsIconic(h) != 0 {
 					wm::SW_RESTORE
 				} else {
@@ -240,7 +240,7 @@ impl Window {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 編集状態に合わせ、現在位置、バイト長、変更数、操作の可否を反映します。 */
+	/** 編集状態に合わせ、現在位置、バイト長、変更数、操作の可否を反映します */
 	//------------------------------------------------------------------------------
 	pub fn update(&self, m: &Model, t: &Labels, state: &State, writable: bool, notice: &str) {
 		self.position(m, t, state, writable, notice);
@@ -250,7 +250,7 @@ impl Window {
 			self.frame.handle,
 			&format!("{}{}", if dirty { "* " } else { "" }, self.title),
 		);
-		// SAFETY: UI スレッドが所有する子の操作可否だけを変更する。
+		// SAFETY: UI スレッドが所有する子の操作可否だけを変更する
 		unsafe {
 			kb::EnableWindow(self.save, i32::from(idle && writable && dirty));
 			kb::EnableWindow(self.undo, i32::from(idle && writable && m.can_undo()));
@@ -260,7 +260,7 @@ impl Window {
 	}
 
 	//------------------------------------------------------------------------------
-	/** カーソルに連動する状態欄とアドレスだけを更新し、入力中の文字列は保持します。 */
+	/** カーソルに連動する状態欄とアドレスだけを更新し、入力中の文字列は保持します */
 	//------------------------------------------------------------------------------
 	fn position(&self, m: &Model, t: &Labels, state: &State, writable: bool, notice: &str) {
 		let info = match state {
@@ -268,7 +268,7 @@ impl Window {
 			State::Saving => t.hex_saving,
 			_ => notice,
 		};
-		// 書込権限が判明する前に読取専用と表示しない。
+		// 書込権限が判明する前に読取専用と表示しない
 		let ro = if !writable && *state != State::Opening {
 			t.hex_readonly
 		} else {
@@ -284,12 +284,12 @@ impl Window {
 		);
 		set_text(
 			self.status,
-			// 失敗時はアドレス情報より診断を優先して表示する。
+			// 失敗時はアドレス情報より診断を優先して表示する
 			if *state == State::Failed { info } else { &text },
 		);
-		// SAFETY: 子の所有者は現在の UI スレッド。入力途中のアドレスを上書きしない。
+		// SAFETY: 子の所有者は現在の UI スレッド。入力途中のアドレスを上書きしない
 		unsafe {
-			// 入力中の移動先を現在位置で上書きしない。
+			// 入力中の移動先を現在位置で上書きしない
 			if kb::GetFocus() != self.address {
 				set_text(self.address, &address);
 			}
@@ -299,15 +299,15 @@ impl Window {
 
 impl Editor {
 	//------------------------------------------------------------------------------
-	/** アドレスの書式とファイル境界を検査し、無効な場合はカーソル位置を維持します。 */
+	/** アドレスの書式とファイル境界を検査し、無効な場合はカーソル位置を維持します */
 	//------------------------------------------------------------------------------
 	fn jump(&mut self) {
 		let mut buf = [0u16; 49];
-		// SAFETY: 入力長の上限に終端一文字を加えた配列を貸す。
+		// SAFETY: 入力長の上限に終端一文字を加えた配列を貸す
 		let len =
 			unsafe { wm::GetWindowTextW(self.window.address, buf.as_mut_ptr(), buf.len() as i32) };
 		let text = String::from_utf16_lossy(&buf[..len as usize]);
-		// 文書内の有効なバイト位置に限ってカーソルを移す。
+		// 文書内の有効なバイト位置に限ってカーソルを移す
 		if let Some(pos) = super::model::address(&text, self.model.len) {
 			self.locate(pos);
 		} else {
@@ -317,10 +317,10 @@ impl Editor {
 	}
 
 	//------------------------------------------------------------------------------
-	/** ジャンプ欄を全選択して次の入力で置き換えられるようにします。 */
+	/** ジャンプ欄を全選択して次の入力で置き換えられるようにします */
 	//------------------------------------------------------------------------------
 	fn address_focus(&self) {
-		// SAFETY: 自身の編集欄に選択範囲だけを送る。
+		// SAFETY: 自身の編集欄に選択範囲だけを送る
 		unsafe {
 			kb::SetFocus(self.window.address);
 			wm::SendMessageW(self.window.address, cc::EM_SETSEL, 0, -1);
@@ -328,19 +328,19 @@ impl Editor {
 	}
 
 	//------------------------------------------------------------------------------
-	/** pos をファイル内に制限し、グリッドへの入力を再開します。 */
+	/** pos をファイル内に制限し、グリッドへの入力を再開します */
 	//------------------------------------------------------------------------------
 	fn locate(&mut self, pos: u64) {
 		let l = self.window.layout;
 		self.model.locate(pos, l.cols, l.rows);
-		// SAFETY: 移動先はこの画面のグリッド。
+		// SAFETY: 移動先はこの画面のグリッド
 		unsafe {
 			kb::SetFocus(self.window.grid);
 		}
 	}
 
 	//------------------------------------------------------------------------------
-	/** 行スクロール後もカーソルを可視範囲に保ちます。 */
+	/** 行スクロール後もカーソルを可視範囲に保ちます */
 	//------------------------------------------------------------------------------
 	fn scroll(&mut self, top: u64) {
 		let l = self.window.layout;
@@ -353,20 +353,20 @@ impl Editor {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 操作番号を処理します。履歴操作は入出力待ちでない書き込み可能時に限り、復元した入力桁を保持します。 */
+	/** 操作番号を処理します。履歴操作は入出力待ちでない書き込み可能時に限り、復元した入力桁を保持します */
 	//------------------------------------------------------------------------------
 	fn command(&mut self, id: usize) {
 		let l = self.window.layout;
 		match id {
 			GO => self.jump(),
 			UNDO | REDO if self.state == State::Idle && self.writable => {
-				// 同じ表示範囲を基準に履歴を指定方向へ一段だけ進める。
+				// 同じ表示範囲を基準に履歴を指定方向へ一段だけ進める
 				if id == UNDO {
 					self.model.undo(l.cols, l.rows);
 				} else {
 					self.model.redo(l.cols, l.rows);
 				}
-				// SAFETY: 現在の UI スレッドが所有するグリッドへ入力を戻す。
+				// SAFETY: 現在の UI スレッドが所有するグリッドへ入力を戻す
 				unsafe {
 					kb::SetFocus(self.window.grid);
 				}
@@ -383,7 +383,7 @@ impl Editor {
 	}
 
 	//------------------------------------------------------------------------------
-	/** ナビゲーションと16進入力を処理し、可視データの再構築が不要な場合に真を返します。 */
+	/** ナビゲーションと16進入力を処理し、可視データの再構築が不要な場合に真を返します */
 	//------------------------------------------------------------------------------
 	fn key(&mut self, code: u16, ctrl: bool) -> bool {
 		let l = self.window.layout;
@@ -406,7 +406,7 @@ impl Editor {
 					0x60..=0x69 => code - 0x60,
 					_ => return true,
 				};
-				// 修飾なしで変更可能なデータだけを編集し、履歴上限も通知する。
+				// 修飾なしで変更可能なデータだけを編集し、履歴上限も通知する
 				if !ctrl
 					&& self.writable
 					&& self.state == State::Idle
@@ -423,7 +423,7 @@ impl Editor {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 編集画面の通知を処理し、閉じる要求なら真を返します。スクロール先は所有グリッドからのみ受け付けます。 */
+	/** 編集画面の通知を処理し、閉じる要求なら真を返します。スクロール先は所有グリッドからのみ受け付けます */
 	//------------------------------------------------------------------------------
 	pub(super) fn input(&mut self, msg: &wm::MSG) -> bool {
 		let l = self.window.layout;
@@ -431,7 +431,7 @@ impl Editor {
 		let key = keys::pressed(msg.wParam);
 		let down = msg.message == wm::WM_KEYDOWN;
 		let action = shortcut(key.code, key.ctrl);
-		// 閉じるボタンと Esc を同じ破棄確認へ渡す。
+		// 閉じるボタンと Esc を同じ破棄確認へ渡す
 		if (msg.message == frame::COMMAND && msg.wParam == 2) || (down && key.code == kb::VK_ESCAPE)
 		{
 			return true;
@@ -439,11 +439,11 @@ impl Editor {
 		let locked = matches!(self.state, State::Saving | State::Opening | State::Failed);
 		let mut handled = true;
 		let mut cursor_only = false;
-		// 編集を止めている間も寸法変更は受け付け、グリッドの移動と値の入力を区別する。
+		// 編集を止めている間も寸法変更は受け付け、グリッドの移動と値の入力を区別する
 		match msg.message {
 			frame::RESIZE => {
 				let low = self.model.low;
-				// 配置成功後の列数と行数で表示位置を再計算する。
+				// 配置成功後の列数と行数で表示位置を再計算する
 				if self.window.arrange().is_ok() {
 					let layout = self.window.layout;
 					self.model
@@ -457,9 +457,9 @@ impl Editor {
 			}
 			wm::WM_KEYDOWN if action.is_some() && !locked => {
 				self.notice.clear();
-				// 割り当て済みのキーをボタンと同じ操作に振り分ける。
+				// 割り当て済みのキーをボタンと同じ操作に振り分ける
 				if let Some(id) = action {
-					// キーでのジャンプは移動先を入力する段階から始める。
+					// キーでのジャンプは移動先を入力する段階から始める
 					if id == GO {
 						self.address_focus();
 					} else {
@@ -479,7 +479,7 @@ impl Editor {
 			}
 			wm::WM_LBUTTONDOWN if msg.hwnd == grid && !locked => {
 				cursor_only = true;
-				// データ欄のクリックでも末尾より後ろの空き領域は選ばない。
+				// データ欄のクリックでも末尾より後ろの空き領域は選ばない
 				if let Some(offset) =
 					l.hit(msg.lParam as i16 as i32, (msg.lParam >> 16) as i16 as i32)
 					&& self.model.top + offset < self.model.len
@@ -499,7 +499,7 @@ impl Editor {
 			}
 			_ => handled = false,
 		}
-		// 表示中のデータだけで移動できれば位置表示の更新で済ませる。
+		// 表示中のデータだけで移動できれば位置表示の更新で済ませる
 		if cursor_only && grid::move_cursor(grid, l, &self.model) {
 			self.window.position(
 				&self.model,
@@ -508,14 +508,14 @@ impl Editor {
 				self.writable,
 				&self.notice,
 			);
-		// 編集やページ移動を伴う場合は表示中のデータも更新する。
+		// 編集やページ移動を伴う場合は表示中のデータも更新する
 		} else if handled {
 			self.refresh();
-		// 自前の操作通知を標準処理に二重配送しない。
+		// 自前の操作通知を標準処理に二重配送しない
 		} else if msg.message != frame::COMMAND {
-			// SAFETY: 只今の UI スレッドに届いた所有画面のメッセージだけを標準手順へ渡す。
+			// SAFETY: 只今の UI スレッドに届いた所有画面のメッセージだけを標準手順へ渡す
 			unsafe {
-				// Tab 移動をダイアログ処理が消費した場合は再送しない。
+				// Tab 移動をダイアログ処理が消費した場合は再送しない
 				if !down
 					|| key.code != kb::VK_TAB
 					|| wm::IsDialogMessageW(self.window.frame.handle, msg) == 0

@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: screen.rs
- * - 概要: 専用の SSH 端末とドラッグ送信の確認画面を管理します。
- * - バージョン: 01.04.00
+ * - 概要: 専用の SSH 端末とドラッグ送信の確認画面を管理します
+ * - バージョン: 01.04.01
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -50,10 +50,10 @@ const CANCEL: usize = 2502;
 const STATUS: usize = 2503;
 
 /**
- * 端末の最小寸法を保証し、IME などから同期送信された文字も専用ループに渡します。
+ * 端末の最小寸法を保証し、IME などから同期送信された文字も専用ループに渡します
  *
  * # Safety
- * 作成スレッドで自画面にだけ登録し、Windows が提供する引数をコールバック中だけ参照します。
+ * 作成スレッドで自画面にだけ登録し、Windows が提供する引数をコールバック中だけ参照します
  */
 unsafe extern "system" fn procedure(
 	h: HWND,
@@ -63,7 +63,7 @@ unsafe extern "system" fn procedure(
 	id: usize,
 	_data: usize,
 ) -> isize {
-	// SAFETY: 入力の数値だけを自画面へ再通知し、ポインターをキューに残さない。
+	// SAFETY: 入力の数値だけを自画面へ再通知し、ポインターをキューに残さない
 	unsafe {
 		match m {
 			wm::WM_GETMINMAXINFO if l != 0 => {
@@ -73,7 +73,7 @@ unsafe extern "system" fn procedure(
 				return 0;
 			}
 			wm::WM_DROPFILES => {
-				// 同期配送の場合も同じスレッドのループで一度だけ消費する。
+				// 同期配送の場合も同じスレッドのループで一度だけ消費する
 				if wm::PostMessageW(h, m, w, l) == 0 {
 					Shell::DragFinish(w as Shell::HDROP);
 				}
@@ -93,70 +93,70 @@ unsafe extern "system" fn procedure(
 	}
 }
 
-/// 一回のドロップだけに対応する通知と確認待ち状態です。
+/// 一回のドロップだけに対応する通知と確認待ち状態です
 struct Batch {
-	/// 進捗表示の分母です。
+	/// 進捗表示の分母です
 	count: usize,
-	/// 同意済みの送信先も後から変更しません。
+	/// 同意済みの送信先も後から変更しません
 	home: bool,
-	/// 切断や終了時に送信処理へ中止を伝えます。
+	/// 切断や終了時に送信処理へ中止を伝えます
 	stop: Arc<AtomicBool>,
-	/// 確認と進捗の受信口です。
+	/// 確認と進捗の受信口です
 	events: sync::Receiver<Transfer>,
-	/// 現在表示している質問だけに答えます。
+	/// 現在表示している質問だけに答えます
 	answer: Option<sync::Sender<bool>>,
 }
 
 impl Drop for Batch {
 	//------------------------------------------------------------------------------
-	/** 応答前の終了も拒否として扱います。 */
+	/** 応答前の終了も拒否として扱います */
 	//------------------------------------------------------------------------------
 	fn drop(&mut self) {
 		self.stop.store(true, Ordering::Relaxed);
 	}
 }
 
-/// SSH セッションごとに一つの専用 UI スレッドで管理する画面です。
+/// SSH セッションごとに一つの専用 UI スレッドで管理する画面です
 pub(super) struct Screen {
-	/// 端末を開いた画面の表示言語です。シェルの入出力は翻訳しません。
+	/// 端末を開いた画面の表示言語です。シェルの入出力は翻訳しません
 	t: &'static Labels,
-	/// 終了時は端末より先に送信を取り消します。
+	/// 終了時は端末より先に送信を取り消します
 	batch: Option<Batch>,
-	/// 端末の描画と選択です。
+	/// 端末の描画と選択です
 	view: View,
-	/// 端末より先に破棄する送信エラーの通知画面です。
+	/// 端末より先に破棄する送信エラーの通知画面です
 	notice: Option<frame::Frame>,
-	/// 初回押下時と表示が一致した場合だけ移動します。
+	/// 初回押下時と表示が一致した場合だけ移動します
 	candidate: Option<Vec<u8>>,
-	/// 送ったキーがまだ画面に反映されていない間は自動入力しません。
+	/// 送ったキーがまだ画面に反映されていない間は自動入力しません
 	pending: bool,
-	/// 端末と下端の確認欄を所有します。
+	/// 端末と下端の確認欄を所有します
 	frame: frame::Frame,
-	/// ドロップ終了まで STA を保持します。
+	/// ドロップ終了まで STA を保持します
 	_apartment: drag_copy::Apartment,
-	/// サロゲート等の入力状態です。
+	/// サロゲート等の入力状態です
 	keys: keys::Keys,
-	/// 受信済みの作業場所です。
+	/// 受信済みの作業場所です
 	directory: Directory,
-	/// 対話用の入力です。
+	/// 対話用の入力です
 	input: mpsc::Sender<Input>,
-	/// 受信バイト列です。
+	/// 受信バイト列です
 	output: mpsc::Receiver<Vec<u8>>,
-	/// 同じ SSH 接続の送信ワーカーです。
+	/// 同じ SSH 接続の送信ワーカーです
 	send: sync::Sender<Upload>,
-	/// マウスによる文字選択中です。
+	/// マウスによる文字選択中です
 	selecting: bool,
-	/// フォーカスの変化による再描画を制御します。
+	/// フォーカスの変化による再描画を制御します
 	focused: bool,
-	/// 最新の送信結果です。
+	/// 最新の送信結果です
 	result: String,
-	/// 同寸法での重複通知を防ぎます。
+	/// 同寸法での重複通知を防ぎます
 	size: (u16, u16),
 }
 
 impl Screen {
 	//------------------------------------------------------------------------------
-	/** 専用スレッドで host の端末に言語 t と共通の書体、配色、ドロップを設定します。失敗時は途中の資源を破棄します。 */
+	/** 専用スレッドで host の端末に言語 t と共通の書体、配色、ドロップを設定します。失敗時は途中の資源を破棄します */
 	//------------------------------------------------------------------------------
 	pub(super) fn new(
 		host: &str,
@@ -170,7 +170,7 @@ impl Screen {
 		let (instance, class) = frame::register_with_style("HayateFiler.Terminal", wm::CS_DBLCLKS)?;
 		let mut frame = frame::empty(9)?;
 		let title = wide(&format!("{} — {host} — {}", t.ssh_terminal, crate::TITLE));
-		// SAFETY: クラス名とタイトルは生成中保持し、作成した画面は同じスレッドの Frame が破棄する。
+		// SAFETY: クラス名とタイトルは生成中保持し、作成した画面は同じスレッドの Frame が破棄する
 		frame.handle = unsafe {
 			wm::CreateWindowExW(
 				0,
@@ -220,7 +220,7 @@ impl Screen {
 		};
 		screen.idle();
 		screen.layout()?;
-		// SAFETY: 所有する画面が生存している間だけドロップと駆動タイマーを有効にする。
+		// SAFETY: 所有する画面が生存している間だけドロップと駆動タイマーを有効にする
 		unsafe {
 			frame::check(Shell::SetWindowSubclass(hwnd, Some(procedure), 1, 0))?;
 			Shell::DragAcceptFiles(hwnd, 1);
@@ -230,30 +230,30 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 同じ画面で作成済みの子を借ります。 */
+	/** 同じ画面で作成済みの子を借ります */
 	//------------------------------------------------------------------------------
 	fn child(&self, id: usize) -> HWND {
-		// SAFETY: 親は呼び出し中有効で、子は親とともに破棄する。
+		// SAFETY: 親は呼び出し中有効で、子は親とともに破棄する
 		unsafe { wm::GetDlgItem(self.frame.handle, id as i32) }
 	}
 
 	//------------------------------------------------------------------------------
-	/** 下端の欄を更新します。表示値を制御列として端末へ渡しません。 */
+	/** 下端の欄を更新します。表示値を制御列として端末へ渡しません */
 	//------------------------------------------------------------------------------
 	fn label(&self, id: usize, text: &str) {
-		// SAFETY: 終端付き文字列は同期的に複製される。
+		// SAFETY: 終端付き文字列は同期的に複製される
 		unsafe {
 			wm::SetWindowTextW(self.child(id), wide(text).as_ptr());
 		}
 	}
 
 	//------------------------------------------------------------------------------
-	/** 送信待ちのときだけ現在の候補を表示します。 */
+	/** 送信待ちのときだけ現在の候補を表示します */
 	//------------------------------------------------------------------------------
 	fn idle(&self) {
 		let path = self.directory.path.as_deref().unwrap_or(self.t.ssh_home);
 		let hint = self.t.ssh_drop_hint.replace("{name}", path);
-		// エラーの通知窓には操作案内や区切りの空白を含めない。
+		// エラーの通知窓には操作案内や区切りの空白を含めない
 		if self.result.is_empty() {
 			self.label(STATUS, &hint);
 		} else {
@@ -262,11 +262,11 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 画面の下端を転送操作用に確保し、実際の列数と行数をサーバーへ通知します。 */
+	/** 画面の下端を転送操作用に確保し、実際の列数と行数をサーバーへ通知します */
 	//------------------------------------------------------------------------------
 	fn layout(&mut self) -> io::Result<()> {
 		let mut r = RECT::default();
-		// SAFETY: 親と出力先は呼び出し中だけ借りる。
+		// SAFETY: 親と出力先は呼び出し中だけ借りる
 		unsafe {
 			frame::check(wm::GetClientRect(self.frame.handle, &mut r))?;
 		}
@@ -280,10 +280,10 @@ impl Screen {
 		let mut edge = r.right;
 		for (id, show) in [(CANCEL, busy), (ACCEPT, asking)] {
 			let child = self.child(id);
-			// 上書き確認などで文言が変わるため、現在のボタン名とフォントで必要な幅を求める。
+			// 上書き確認などで文言が変わるため、現在のボタン名とフォントで必要な幅を求める
 			if show {
 				let mut ideal = SIZE::default();
-				// SAFETY: 同一スレッドで所有するボタンに、呼び出し中だけ有効な出力先を渡す。
+				// SAFETY: 同一スレッドで所有するボタンに、呼び出し中だけ有効な出力先を渡す
 				unsafe {
 					wm::SendMessageW(
 						child,
@@ -292,12 +292,12 @@ impl Screen {
 						(&mut ideal as *mut SIZE) as isize,
 					);
 				}
-				// 取得失敗時も従来の最小幅を使い、狭い端末でも状態欄を残す。
+				// 取得失敗時も従来の最小幅を使い、狭い端末でも状態欄を残す
 				let width = (7 * self.frame.px).max(ideal.cx + 8).min(r.right * 2 / 5);
 				edge -= width;
 				place(child, edge, y, width, h)?;
 			}
-			// SAFETY: 変更対象は自画面のボタンだけである。
+			// SAFETY: 変更対象は自画面のボタンだけである
 			unsafe {
 				wm::ShowWindow(child, if show { wm::SW_SHOWNA } else { wm::SW_HIDE });
 			}
@@ -313,7 +313,7 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** ブロックせず入力を渡します。入力の欠落が後続コマンドを変えないよう飽和時は切断します。 */
+	/** ブロックせず入力を渡します。入力の欠落が後続コマンドを変えないよう飽和時は切断します */
 	//------------------------------------------------------------------------------
 	fn send_input(&self, event: Input) -> io::Result<()> {
 		self.input
@@ -322,17 +322,17 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 再描画の要求は Windows にまとめさせます。 */
+	/** 再描画の要求は Windows にまとめさせます */
 	//------------------------------------------------------------------------------
 	fn invalidate(&self) {
-		// SAFETY: 生存する端末だけを無効化し、次の描画前に消去しない。
+		// SAFETY: 生存する端末だけを無効化し、次の描画前に消去しない
 		unsafe {
 			gdi::InvalidateRect(self.frame.handle, null(), 0);
 		}
 	}
 
 	//------------------------------------------------------------------------------
-	/** ドロップ時点の送信先を確定します。送信中の追加や別端末への転送は行いません。 */
+	/** ドロップ時点の送信先を確定します。送信中の追加や別端末への転送は行いません */
 	//------------------------------------------------------------------------------
 	fn upload(&mut self, files: Vec<PathBuf>) -> io::Result<()> {
 		if self.batch.is_some() || files.is_empty() {
@@ -368,7 +368,7 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 表示した問いだけに応答します。送信中は中止を通知し、処理終了を待たずに画面へ戻ります。 */
+	/** 表示した問いだけに応答します。送信中は中止を通知し、処理終了を待たずに画面へ戻ります */
 	//------------------------------------------------------------------------------
 	fn answer(&mut self, yes: bool) -> io::Result<()> {
 		if let Some(batch) = &mut self.batch {
@@ -388,7 +388,7 @@ impl Screen {
 			);
 			self.layout()?;
 		}
-		// SAFETY: ボタンを隠した後は自画面に入力を戻す。
+		// SAFETY: ボタンを隠した後は自画面に入力を戻す
 		unsafe {
 			kb::SetFocus(self.frame.handle);
 		}
@@ -396,7 +396,7 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 端末の受信を継続できる通知窓を作ります。生成失敗時も下端の結果表示は保持します。 */
+	/** 端末の受信を継続できる通知窓を作ります。生成失敗時も下端の結果表示は保持します */
 	//------------------------------------------------------------------------------
 	fn show_error(&mut self) -> io::Result<()> {
 		let unit = self.frame.px;
@@ -424,7 +424,7 @@ impl Screen {
 		)?;
 		place(body, unit, unit, width - 2 * unit, unit * 6)?;
 		place(ok, width - 8 * unit, unit * 8, unit * 7, unit * 2)?;
-		// SAFETY: 生成した通知とそのボタンを同一端末スレッドで表示する。
+		// SAFETY: 生成した通知とそのボタンを同一端末スレッドで表示する
 		unsafe {
 			wm::ShowWindow(popup.handle, wm::SW_SHOW);
 			kb::SetFocus(ok);
@@ -434,7 +434,7 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 通知窓の OK、閉じる、Enter、Esc を処理し、端末にはキーを渡しません。 */
+	/** 通知窓の OK、閉じる、Enter、Esc を処理し、端末にはキーを渡しません */
 	//------------------------------------------------------------------------------
 	fn dismiss(&mut self, msg: &wm::MSG) -> bool {
 		let Some(popup) = &self.notice else {
@@ -444,7 +444,7 @@ impl Screen {
 			&& msg.message == frame::COMMAND
 			&& matches!(msg.wParam, 1 | 2);
 		let key = msg.message==wm::WM_KEYDOWN && matches!(msg.wParam,13|27)
-			// SAFETY: 通知窓と同じスレッドで受け取った子の所属だけを照会する。
+			// SAFETY: 通知窓と同じスレッドで受け取った子の所属だけを照会する
 			&& (msg.hwnd==popup.handle || unsafe{wm::IsChild(popup.handle,msg.hwnd)}!=0);
 		if close || key {
 			self.notice = None;
@@ -454,7 +454,7 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 別チャネルの通知だけを処理し、送信先と上書きの確認を独立して表示します。 */
+	/** 別チャネルの通知だけを処理し、送信先と上書きの確認を独立して表示します */
 	//------------------------------------------------------------------------------
 	fn transfers(&mut self) -> io::Result<()> {
 		while let Some(batch) = &mut self.batch {
@@ -525,7 +525,7 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 端末表示と転送の通知をまとめて反映し、通信終了時は偽を返します。 */
+	/** 端末表示と転送の通知をまとめて反映し、通信終了時は偽を返します */
 	//------------------------------------------------------------------------------
 	fn poll(&mut self) -> io::Result<bool> {
 		let dark = DARK.load(Ordering::Relaxed);
@@ -555,7 +555,7 @@ impl Screen {
 			}
 			updated = true;
 		}
-		// SAFETY: フォーカスの参照はこのスレッドに限定される。
+		// SAFETY: フォーカスの参照はこのスレッドに限定される
 		let focused = unsafe { kb::GetFocus() } == self.frame.handle;
 		if updated || focused != self.focused {
 			self.focused = focused;
@@ -570,7 +570,7 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで選択中は copy を実行し、成功後に選択を解除します。未選択時だけ paste で取得した入力を送ります。 */
+	/** UI スレッドで選択中は copy を実行し、成功後に選択を解除します。未選択時だけ paste で取得した入力を送ります */
 	//------------------------------------------------------------------------------
 	fn right_click(
 		&mut self,
@@ -578,7 +578,7 @@ impl Screen {
 		paste: impl FnOnce(HWND, bool) -> Vec<u8>,
 	) -> io::Result<()> {
 		let h = self.frame.handle;
-		// 空白だけを選択したときも貼り付けには切り替えない。コピー失敗時は再試行できるよう選択を残す。
+		// 空白だけを選択したときも貼り付けには切り替えない。コピー失敗時は再試行できるよう選択を残す
 		if self.view.has_selection() {
 			if let Some(text) = self.view.selected_text()
 				&& copy(h, &text).is_err()
@@ -607,14 +607,14 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 文字入力をキー操作と区別し、消費したキーに対応する文字メッセージの二重発行を防ぎます。 */
+	/** 文字入力をキー操作と区別し、消費したキーに対応する文字メッセージの二重発行を防ぎます */
 	//------------------------------------------------------------------------------
 	fn event(&mut self, msg: &wm::MSG) -> io::Result<bool> {
 		let h = self.frame.handle;
 		let (m, w, l) = (msg.message, msg.wParam, msg.lParam);
 		let x = l as i16 as i32;
 		let y = (l >> 16) as i16 as i32;
-		// SAFETY: 現在のスレッドの修飾キーの押下状態を読み取る。
+		// SAFETY: 現在のスレッドの修飾キーの押下状態を読み取る
 		let chord = m == wm::WM_KEYDOWN
 			&& unsafe {
 				kb::GetKeyState(kb::VK_CONTROL.into()) < 0
@@ -633,13 +633,13 @@ impl Screen {
 				}
 			}
 			wm::WM_RBUTTONDOWN => {
-				// SAFETY: 端末本文にフォーカスを戻し、カーソル位置はシェル側に任せる。
+				// SAFETY: 端末本文にフォーカスを戻し、カーソル位置はシェル側に任せる
 				unsafe {
 					kb::SetFocus(h);
 				}
 				self.right_click(editor::write_clipboard_text, keys::paste)?;
 			}
-			// 押下時に一度だけ処理し、解放時の標準メニューは表示しない。
+			// 押下時に一度だけ処理し、解放時の標準メニューは表示しない
 			wm::WM_RBUTTONUP => {}
 			wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK => {
 				let target = if self.pending || !self.output.is_empty() {
@@ -658,7 +658,7 @@ impl Screen {
 					return Ok(true);
 				}
 				self.candidate = target;
-				// SAFETY: 入力を受けた自画面だけにフォーカスとマウス捕捉を移す。
+				// SAFETY: 入力を受けた自画面だけにフォーカスとマウス捕捉を移す
 				unsafe {
 					kb::SetFocus(h);
 					kb::SetCapture(h);
@@ -678,7 +678,7 @@ impl Screen {
 					self.candidate = None;
 				}
 				self.invalidate();
-				// SAFETY: 他の画面が取得済みの場合は捕捉を解除しない。
+				// SAFETY: 他の画面が取得済みの場合は捕捉を解除しない
 				unsafe {
 					if kb::GetCapture() == h {
 						kb::ReleaseCapture();
@@ -725,12 +725,12 @@ impl Screen {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 専用 UI スレッドで最後の寸法を復元して端末を表示し、終了時や失敗時は呼び出し元が画面を破棄して寸法を記録します。 */
+	/** 専用 UI スレッドで最後の寸法を復元して端末を表示し、終了時や失敗時は呼び出し元が画面を破棄して寸法を記録します */
 	//------------------------------------------------------------------------------
 	pub(super) fn run(&mut self) -> io::Result<()> {
 		let h = self.frame.handle;
 		let show = viewer_size::Kind::Terminal.prepare(h);
-		// SAFETY: 生成済みの端末を表示し、キーボード入力を受け付ける。
+		// SAFETY: 生成済みの端末を表示し、キーボード入力を受け付ける
 		unsafe {
 			wm::ShowWindow(h, show);
 			wm::SetForegroundWindow(h);
@@ -739,7 +739,7 @@ impl Screen {
 		self.layout()?;
 		loop {
 			let mut msg = wm::MSG::default();
-			// SAFETY: 専用 UI スレッド内のメッセージだけを一件取得する。
+			// SAFETY: 専用 UI スレッド内のメッセージだけを一件取得する
 			match unsafe { wm::GetMessageW(&mut msg, null_mut(), 0, 0) } {
 				-1 => return Err(io::Error::last_os_error()),
 				0 => break,
@@ -759,10 +759,10 @@ impl Screen {
 }
 
 //------------------------------------------------------------------------------
-/** 処理しなかったメッセージだけを通常の Win32 処理に一度渡します。 */
+/** 処理しなかったメッセージだけを通常の Win32 処理に一度渡します */
 //------------------------------------------------------------------------------
 fn dispatch(msg: &wm::MSG) {
-	// SAFETY: GetMessageW で取得したメッセージを同じスレッドで配送する。
+	// SAFETY: GetMessageW で取得したメッセージを同じスレッドで配送する
 	unsafe {
 		wm::TranslateMessage(msg);
 		wm::DispatchMessageW(msg);

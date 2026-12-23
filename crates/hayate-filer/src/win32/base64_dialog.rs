@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: base64_dialog.rs
- * - 概要: Base64 と UTF-8 テキストを相互変換します。
- * - バージョン: 01.00.01
+ * - 概要: Base64 と UTF-8 テキストを相互変換します
+ * - バージョン: 01.00.02
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -39,19 +39,19 @@ const COPY: usize = 1855;
 const CHANGED: usize = INPUT | ((wm::EN_CHANGE as usize) << 16);
 const LIMIT: usize = 1_048_576;
 
-/// 変換できない理由。入力内容をエラーに含めません。
+/// 変換できない理由。入力内容をエラーに含めません
 #[derive(Debug, PartialEq)]
 enum Failure {
-	/// 入力が空です。
+	/// 入力が空です
 	Empty,
-	/// Base64 の形式が不正です。
+	/// Base64 の形式が不正です
 	Invalid,
-	/// Windows の文字欄に表示できません。
+	/// Windows の文字欄に表示できません
 	Binary,
 }
 
 //------------------------------------------------------------------------------
-/** 入力を UTF-8 で符号化し、逆方向では空白を除いて復元します。失敗時に部分結果は返しません。 */
+/** 入力を UTF-8 で符号化し、逆方向では空白を除いて復元します。失敗時に部分結果は返しません */
 //------------------------------------------------------------------------------
 fn convert(input: &str, encode: bool) -> Result<Zeroizing<String>, Failure> {
 	// 未入力と変換できない文字列を区別する
@@ -88,26 +88,26 @@ fn convert(input: &str, encode: bool) -> Result<Zeroizing<String>, Failure> {
 }
 
 //------------------------------------------------------------------------------
-/** 所有する UI スレッドで子欄の表示を置き換え、設定失敗は呼び出し元に返します。 */
+/** 所有する UI スレッドで子欄の表示を置き換え、設定失敗は呼び出し元に返します */
 //------------------------------------------------------------------------------
 fn display(field: HWND, text: &str) -> io::Result<()> {
 	let units = Zeroizing::new(wide(text));
-	// SAFETY: 終端付きの文字列は同期呼び出しが完了するまで保持します。
+	// SAFETY: 終端付きの文字列は同期呼び出しが完了するまで保持します
 	check(unsafe { wm::SetWindowTextW(field, units.as_ptr()) })
 }
 
 //------------------------------------------------------------------------------
-/** 所有する編集欄を UI スレッドで読みます。上限超過・不正な UTF-16 は受け付けません。 */
+/** 所有する編集欄を UI スレッドで読みます。上限超過・不正な UTF-16 は受け付けません */
 //------------------------------------------------------------------------------
 fn read_text(field: HWND, limit: usize) -> Option<Zeroizing<String>> {
-	// SAFETY: 現在の画面が所有する編集欄を同期参照します。
+	// SAFETY: 現在の画面が所有する編集欄を同期参照します
 	let len = unsafe { wm::GetWindowTextLengthW(field) } as usize;
 	// 上限を超える入力を読み取る前に断る
 	if len > limit {
 		return None;
 	}
 	let mut units = Zeroizing::new(vec![0u16; len + 1]);
-	// SAFETY: 終端を含めた確保済みの要素数を渡します。
+	// SAFETY: 終端を含めた確保済みの要素数を渡します
 	let count =
 		unsafe { wm::GetWindowTextW(field, units.as_mut_ptr(), units.len() as i32) } as usize;
 	// 入力が読み取り中に変わった場合は途中結果を捨てる
@@ -118,7 +118,7 @@ fn read_text(field: HWND, limit: usize) -> Option<Zeroizing<String>> {
 }
 
 //------------------------------------------------------------------------------
-/** 主画面の所有スレッドで変換画面を開きます。終了や失敗時は入力と結果を保存せず画面を破棄します。 */
+/** 主画面の所有スレッドで変換画面を開きます。終了や失敗時は入力と結果を保存せず画面を破棄します */
 //------------------------------------------------------------------------------
 pub(super) fn open(ui: &Screen) -> io::Result<()> {
 	let t = ui.layout.language.labels();
@@ -169,7 +169,7 @@ pub(super) fn open(ui: &Screen) -> io::Result<()> {
 			2,
 			(452, 290, 96, 24),
 		)?;
-		// SAFETY: 編集欄は画面に所有され、上限を超えた入力を判定できるよう余裕を設けます。
+		// SAFETY: 編集欄は画面に所有され、上限を超えた入力を判定できるよう余裕を設けます
 		unsafe {
 			wm::SendMessageW(input, cc::EM_SETLIMITTEXT, 4 * LIMIT + 1, 0);
 			wm::SendMessageW(output, cc::EM_SETLIMITTEXT, 4 * LIMIT, 0);
@@ -182,7 +182,7 @@ pub(super) fn open(ui: &Screen) -> io::Result<()> {
 				modal.next_action(close, Some(input), &[ENCODE, DECODE, COPY, CLEAR, CHANGED])?;
 			// 利用者の指定時にだけ結果をクリップボードへ送る
 			if action == COPY {
-				// SAFETY: 読み取り専用の結果欄に限り、利用者の操作時だけコピーします。
+				// SAFETY: 読み取り専用の結果欄に限り、利用者の操作時だけコピーします
 				unsafe {
 					wm::SendMessageW(output, cc::EM_SETSEL, 0, -1);
 					wm::SendMessageW(output, wm::WM_COPY, 0, 0);
@@ -195,7 +195,7 @@ pub(super) fn open(ui: &Screen) -> io::Result<()> {
 			}
 			display(output, "")?;
 
-			// SAFETY: 表示を消したので結果のコピーを停止します。
+			// SAFETY: 表示を消したので結果のコピーを停止します
 			unsafe {
 				kb::EnableWindow(copy, 0);
 			}
@@ -205,7 +205,7 @@ pub(super) fn open(ui: &Screen) -> io::Result<()> {
 				if action == CLEAR {
 					display(input, "")?;
 
-					// SAFETY: 空にした入力欄の編集履歴を消去し、同じ欄に入力を戻します。
+					// SAFETY: 空にした入力欄の編集履歴を消去し、同じ欄に入力を戻します
 					unsafe {
 						wm::SendMessageW(input, cc::EM_EMPTYUNDOBUFFER, 0, 0);
 						kb::SetFocus(input);
@@ -223,7 +223,7 @@ pub(super) fn open(ui: &Screen) -> io::Result<()> {
 			let message = match convert(&value, action == ENCODE) {
 				Ok(result) => {
 					display(output, &result)?;
-					// SAFETY: 結果の設定に成功した場合だけ、所有するボタンを有効にします。
+					// SAFETY: 結果の設定に成功した場合だけ、所有するボタンを有効にします
 					unsafe {
 						kb::EnableWindow(copy, 1);
 					}

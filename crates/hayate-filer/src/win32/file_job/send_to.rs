@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: send_to.rs
- * - 概要: 実行ファイルをデスクトップまたはスタートに送ります。
- * - バージョン: 01.00.01
+ * - 概要: 実行ファイルをデスクトップまたはスタートに送ります
+ * - バージョン: 01.00.02
  * - 作成日: 2026/12/20
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -50,20 +50,20 @@ use windows_sys::Win32::{Foundation::INVALID_HANDLE_VALUE, Storage::FileSystem a
 use super::{Action, DESKTOP, PIN_START, Request, shell_menu};
 use crate::win32::{rename::rename_open_file, transfer::work_name};
 
-/// リンクの作成またはピン留めの失敗に、後始末の失敗が重なった場合の情報です。
+/// リンクの作成またはピン留めの失敗に、後始末の失敗が重なった場合の情報です
 #[derive(Debug)]
 struct CleanupError {
-	/// 作成やピン留めを完了できなかった原因です。
+	/// 作成やピン留めを完了できなかった原因です
 	cause: io::Error,
-	/// 削除できなかった作業ファイルまたは起動用リンクの作成先です。
+	/// 削除できなかった作業ファイルまたは起動用リンクの作成先です
 	path: PathBuf,
-	/// 差し替え、照合不能、削除拒否など、取り消せなかった原因です。
+	/// 差し替え、照合不能、削除拒否など、取り消せなかった原因です
 	cleanup: io::Error,
 }
 
 impl fmt::Display for CleanupError {
 	//------------------------------------------------------------------------------
-	/** 両方のエラーと作成先を出力し、出力中の失敗は書き込み先から伝播します。 */
+	/** 両方のエラーと作成先を出力し、出力中の失敗は書き込み先から伝播します */
 	//------------------------------------------------------------------------------
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(
@@ -78,7 +78,7 @@ impl fmt::Display for CleanupError {
 
 impl std::error::Error for CleanupError {
 	//------------------------------------------------------------------------------
-	/** 後始末が必要になった元のエラーを借用して返します。 */
+	/** 後始末が必要になった元のエラーを借用して返します */
 	//------------------------------------------------------------------------------
 	fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
 		Some(&self.cause)
@@ -86,7 +86,7 @@ impl std::error::Error for CleanupError {
 }
 
 //------------------------------------------------------------------------------
-/** UI で案内する作成先を error から借用します。後始末の失敗を伴わなければ None です。 */
+/** UI で案内する作成先を error から借用します。後始末の失敗を伴わなければ None です */
 //------------------------------------------------------------------------------
 pub(super) fn cleanup_path(error: &io::Error) -> Option<&Path> {
 	let error = error.get_ref()?.downcast_ref::<CleanupError>()?;
@@ -94,10 +94,10 @@ pub(super) fn cleanup_path(error: &io::Error) -> Option<&Path> {
 }
 
 //------------------------------------------------------------------------------
-/** 後始末の成功時は cause を保ち、失敗時は作成先 path と失敗原因を併せて返します。 */
+/** 後始末の成功時は cause を保ち、失敗時は作成先 path と失敗原因を併せて返します */
 //------------------------------------------------------------------------------
 fn cleanup_error(cause: io::Error, path: PathBuf, result: io::Result<()>) -> io::Error {
-	// 取り消しまで失敗した場合は、元の原因がキャンセルでも画面に案内を残す。
+	// 取り消しまで失敗した場合は、元の原因がキャンセルでも画面に案内を残す
 	match result {
 		Ok(()) => cause,
 		Err(cleanup) => io::Error::other(CleanupError {
@@ -109,7 +109,7 @@ fn cleanup_error(cause: io::Error, path: PathBuf, result: io::Result<()>) -> io:
 }
 
 //------------------------------------------------------------------------------
-/** path がスタートへの登録に起動用リンクを必要とするコマンド形式なら true を返します。 */
+/** path がスタートへの登録に起動用リンクを必要とするコマンド形式なら true を返します */
 //------------------------------------------------------------------------------
 fn needs_launcher(path: &Path) -> bool {
 	path.extension().is_some_and(|e| {
@@ -120,7 +120,7 @@ fn needs_launcher(path: &Path) -> bool {
 }
 
 //------------------------------------------------------------------------------
-/** path が「送る」対象の実行形式なら true を返します。UI ではファイルを開きません。 */
+/** path が「送る」対象の実行形式なら true を返します。UI ではファイルを開きません */
 //------------------------------------------------------------------------------
 pub(super) fn supported(path: &Path) -> bool {
 	needs_launcher(path)
@@ -130,10 +130,10 @@ pub(super) fn supported(path: &Path) -> bool {
 }
 
 //------------------------------------------------------------------------------
-/** 現在のユーザーの id に対応する既知フォルダを返し、取得失敗時は他の場所に作成しません。 */
+/** 現在のユーザーの id に対応する既知フォルダを返し、取得失敗時は他の場所に作成しません */
 //------------------------------------------------------------------------------
 fn known(id: &GUID) -> io::Result<PathBuf> {
-	// SAFETY: 有効な既知フォルダ ID を渡し、成功時の文字列を複製してから一度だけ解放する。
+	// SAFETY: 有効な既知フォルダ ID を渡し、成功時の文字列を複製してから一度だけ解放する
 	unsafe {
 		let raw = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).map_err(io::Error::other)?;
 		let path = OsString::from_wide(raw.as_wide());
@@ -146,7 +146,7 @@ fn known(id: &GUID) -> io::Result<PathBuf> {
 /**
  * 専用 STA で既存のリンク file を読み、起動先 target、引数 args、作業場所 directory が
  * すべて一致するときだけ true を返します。パスは終端付き UTF-16 です。
- * 読み取れないリンクは再利用せず、既存の内容を保ちます。
+ * 読み取れないリンクは再利用せず、既存の内容を保ちます
  */
 //------------------------------------------------------------------------------
 fn same_launcher(
@@ -155,12 +155,12 @@ fn same_launcher(
 	args: &windows::core::HSTRING,
 	directory: &[u16],
 ) -> windows::core::Result<bool> {
-	// COM が入力の末尾を越えて読み進めないよう、パスの終端をここで保証する。
+	// COM が入力の末尾を越えて読み進めないよう、パスの終端をここで保証する
 	if file.last() != Some(&0) {
 		return Err(windows::core::Error::from_hresult(E_INVALIDARG));
 	}
 	let mut buffer = vec![0u16; 32768];
-	// SAFETY: file は shell_path で終端したパス。各取得先は書き込み可能な UTF-16 配列。
+	// SAFETY: file は shell_path で終端したパス。各取得先は書き込み可能な UTF-16 配列
 	unsafe {
 		let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
 		link.cast::<IPersistFile>()?.Load(
@@ -168,7 +168,7 @@ fn same_launcher(
 			windows::Win32::System::Com::STGM_READ,
 		)?;
 		link.GetPath(&mut buffer, std::ptr::null_mut(), 0)?;
-		// システムの cmd.exe はシェルがディスク上の大文字・小文字へ正規化する。
+		// システムの cmd.exe はシェルがディスク上の大文字・小文字へ正規化する
 		if target.len() > buffer.len()
 			|| !OsString::from_wide(&buffer[..target.len()])
 				.eq_ignore_ascii_case(OsString::from_wide(target))
@@ -176,7 +176,7 @@ fn same_launcher(
 			return Ok(false);
 		}
 		link.GetWorkingDirectory(&mut buffer)?;
-		// 作業場所が異なると相対パスの参照先が変わるため、再利用を避ける。
+		// 作業場所が異なると相対パスの参照先が変わるため、再利用を避ける
 		if !buffer.starts_with(directory) {
 			return Ok(false);
 		}
@@ -188,7 +188,7 @@ fn same_launcher(
 //------------------------------------------------------------------------------
 /**
  * 専用 STA で終端付きの起動先 target、作業場所 directory、引数 args をリンクに変換します。
- * COM の失敗時はファイルを作りません。戻り値はストリームから複製したリンク本体です。
+ * COM の失敗時はファイルを作りません。戻り値はストリームから複製したリンク本体です
  */
 //------------------------------------------------------------------------------
 fn link_bytes(
@@ -196,12 +196,12 @@ fn link_bytes(
 	directory: &[u16],
 	args: &windows::core::HSTRING,
 ) -> windows::core::Result<Vec<u8>> {
-	// COM に長さを渡せない両パスは、配列内に終端がある場合だけ使用する。
+	// COM に長さを渡せない両パスは、配列内に終端がある場合だけ使用する
 	if target.last() != Some(&0) || directory.last() != Some(&0) {
 		return Err(windows::core::Error::from_hresult(E_INVALIDARG));
 	}
-	// パスを COM に渡して保存すると作成時のハンドルが残らないため、メモリ上で組み立てる。
-	// SAFETY: STA は初期化済み。終端付きの両パスを借用し、メモリの解放はストリームに任せる。
+	// パスを COM に渡して保存すると作成時のハンドルが残らないため、メモリ上で組み立てる
+	// SAFETY: STA は初期化済み。終端付きの両パスを借用し、メモリの解放はストリームに任せる
 	let (stream, link) = unsafe {
 		let stream = CreateStreamOnHGlobal(Default::default(), true)?;
 		let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
@@ -209,22 +209,22 @@ fn link_bytes(
 		link.SetWorkingDirectory(PCWSTR(directory.as_ptr()))?;
 		(stream, link)
 	};
-	// システムのコマンドプロセッサから起動する場合だけ、呼び出し引数を指定する。
+	// システムのコマンドプロセッサから起動する場合だけ、呼び出し引数を指定する
 	if !args.is_empty() {
-		// SAFETY: 引数の文字列を呼び出し完了まで保持する。
+		// SAFETY: 引数の文字列を呼び出し完了まで保持する
 		unsafe { link.SetArguments(args)? };
 	}
-	// SAFETY: 同じ STA 上でリンクを保存し、読み出す前に所有ストリームを先頭に戻す。
+	// SAFETY: 同じ STA 上でリンクを保存し、読み出す前に所有ストリームを先頭に戻す
 	unsafe {
 		link.cast::<IPersistStream>()?.Save(&stream, true)?;
 		stream.Seek(0, STREAM_SEEK_SET, None)?;
 	}
 	let mut bytes = Vec::new();
 	let mut buffer = [0_u8; 8192];
-	// 終端までリンクを複製し、COM 参照と作業メモリはこの STA 上で解放する。
+	// 終端までリンクを複製し、COM 参照と作業メモリはこの STA 上で解放する
 	loop {
 		let mut read = 0;
-		// SAFETY: 書き込み先全体と読み取りバイト数の出力先を同期呼び出し中だけ貸す。
+		// SAFETY: 書き込み先全体と読み取りバイト数の出力先を同期呼び出し中だけ貸す
 		unsafe {
 			stream.Read(
 				buffer.as_mut_ptr().cast(),
@@ -233,7 +233,7 @@ fn link_bytes(
 			)
 		}
 		.ok()?;
-		// 短い最終ブロックも取り込んだ後、空の読み出しで完了とする。
+		// 短い最終ブロックも取り込んだ後、空の読み出しで完了とする
 		if read == 0 {
 			return Ok(bytes);
 		}
@@ -245,11 +245,11 @@ fn link_bytes(
 /**
  * 新規作成した file 自体を属性照会用に開き直し、専用 STA が閉じる所有ハンドルを返します。
  * 書き込みハンドルを閉じた後も実体を保持し、シェルの読み込みや外部の改名を妨げません。
- * 取得失敗時も作成時のハンドルは呼び出し側に残ります。
+ * 取得失敗時も作成時のハンドルは呼び出し側に残ります
  */
 //------------------------------------------------------------------------------
 fn retain(file: &File) -> io::Result<File> {
-	// SAFETY: 新規作成した通常ファイルの借用中に、共有可能な属性照会用ハンドルを別途取得する。
+	// SAFETY: 新規作成した通常ファイルの借用中に、共有可能な属性照会用ハンドルを別途取得する
 	let handle = unsafe {
 		win::ReOpenFile(
 			file.as_raw_handle(),
@@ -258,20 +258,20 @@ fn retain(file: &File) -> io::Result<File> {
 			0,
 		)
 	};
-	// 取得に失敗した無効値を所有型に渡さない。
+	// 取得に失敗した無効値を所有型に渡さない
 	if handle == INVALID_HANDLE_VALUE {
 		return Err(io::Error::last_os_error());
 	}
-	// SAFETY: 成功時だけ独立したハンドルの解放責任を一度だけ File に移す。
+	// SAFETY: 成功時だけ独立したハンドルの解放責任を一度だけ File に移す
 	Ok(unsafe { File::from_raw_handle(handle) })
 }
 
 //------------------------------------------------------------------------------
-/** file のボリューム番号と 128 ビットのファイル ID を返し、取得不能や無効な ID は拒否します。 */
+/** file のボリューム番号と 128 ビットのファイル ID を返し、取得不能や無効な ID は拒否します */
 //------------------------------------------------------------------------------
 fn identity(file: &File) -> io::Result<(u64, [u8; 16])> {
 	let mut info = win::FILE_ID_INFO::default();
-	// SAFETY: 有効な所有ハンドルと、指定したバイト数分の書き込み先を同期処理の間だけ貸す。
+	// SAFETY: 有効な所有ハンドルと、指定したバイト数分の書き込み先を同期処理の間だけ貸す
 	let ok = unsafe {
 		win::GetFileInformationByHandleEx(
 			file.as_raw_handle(),
@@ -280,11 +280,11 @@ fn identity(file: &File) -> io::Result<(u64, [u8; 16])> {
 			size_of::<win::FILE_ID_INFO>() as u32,
 		)
 	};
-	// 識別情報のない環境で、名前だけを根拠にした削除をしない。
+	// 識別情報のない環境で、名前だけを根拠にした削除をしない
 	if ok == 0 {
 		return Err(io::Error::last_os_error());
 	}
-	// 無効な番号同士の比較で別ファイルが一致するのを防ぐ。
+	// 無効な番号同士の比較で別ファイルが一致するのを防ぐ
 	if info.FileId.Identifier == [0; 16] {
 		return Err(io::ErrorKind::Unsupported.into());
 	}
@@ -292,11 +292,11 @@ fn identity(file: &File) -> io::Result<(u64, [u8; 16])> {
 }
 
 //------------------------------------------------------------------------------
-/** 新規作成または照合済みの file に削除を予約します。失敗時はパスによる再試行をしません。 */
+/** 新規作成または照合済みの file に削除を予約します。失敗時はパスによる再試行をしません */
 //------------------------------------------------------------------------------
 fn discard(file: &File) -> io::Result<()> {
 	let info = win::FILE_DISPOSITION_INFO { DeleteFile: true };
-	// SAFETY: DELETE 権限付きのハンドルと初期化済みの削除要求全体を同期呼び出し中だけ貸す。
+	// SAFETY: DELETE 権限付きのハンドルと初期化済みの削除要求全体を同期呼び出し中だけ貸す
 	let ok = unsafe {
 		win::SetFileInformationByHandle(
 			file.as_raw_handle(),
@@ -305,25 +305,25 @@ fn discard(file: &File) -> io::Result<()> {
 			size_of::<win::FILE_DISPOSITION_INFO>() as u32,
 		)
 	};
-	// 削除拒否を元の失敗と一緒に案内できるようにする。
+	// 削除拒否を元の失敗と一緒に案内できるようにする
 	if ok == 0 {
 		return Err(io::Error::last_os_error());
 	}
 	Ok(())
 }
 
-/// 今回新規に作成した起動用リンクだけが持つ取り消し用の情報です。
+/// 今回新規に作成した起動用リンクだけが持つ取り消し用の情報です
 #[derive(Debug)]
 struct Created {
-	/// 作成した実体をシェルの呼び出し終了まで保持し、ID の再利用を防ぎます。
+	/// 作成した実体をシェルの呼び出し終了まで保持し、ID の再利用を防ぎます
 	owner: File,
-	/// 同じ実体の上書きも検出するため、作成時の内容を保持します。
+	/// 同じ実体の上書きも検出するため、作成時の内容を保持します
 	bytes: Vec<u8>,
 }
 
 impl Created {
 	//------------------------------------------------------------------------------
-	/** 専用 STA で path の実体と内容が作成時と一致すれば削除予約し、競合・照合失敗時は保持して両ハンドルを閉じます。 */
+	/** 専用 STA で path の実体と内容が作成時と一致すれば削除予約し、競合・照合失敗時は保持して両ハンドルを閉じます */
 	//------------------------------------------------------------------------------
 	fn rollback(self, path: &Path) -> io::Result<()> {
 		let mut file = File::options()
@@ -332,7 +332,7 @@ impl Created {
 			.custom_flags(win::FILE_FLAG_OPEN_REPARSE_POINT)
 			.open(path)?;
 		let metadata = file.metadata()?;
-		// 同じバイト列の別ファイルも、リンクを経由した別の場所も片付けない。
+		// 同じバイト列の別ファイルも、リンクを経由した別の場所も片付けない
 		if metadata.file_attributes() & win::FILE_ATTRIBUTE_REPARSE_POINT != 0
 			|| identity(&self.owner)? != identity(&file)?
 			|| metadata.len() != self.bytes.len() as u64
@@ -341,7 +341,7 @@ impl Created {
 		}
 		let mut current = vec![0; self.bytes.len()];
 		file.read_exact(&mut current)?;
-		// 同じ名前・同じ長さのまま編集されたリンクを保護する。
+		// 同じ名前・同じ長さのまま編集されたリンクを保護する
 		if current != self.bytes {
 			return Err(io::ErrorKind::InvalidData.into());
 		}
@@ -353,7 +353,7 @@ impl Created {
 /**
  * folder 直下の作業ファイルに bytes を書き込み、destination へ上書き禁止で改名します。
  * スタート用の場合だけ取り消し情報を返します。失敗時は所有ハンドルで作業ファイルを削除し、
- * 削除できなければ元の原因と作業先を併せて返します。
+ * 削除できなければ元の原因と作業先を併せて返します
  */
 //------------------------------------------------------------------------------
 fn install(
@@ -375,7 +375,7 @@ fn install(
 		.create_new(true)
 		.share_mode(0)
 		.open(&work)?;
-	// 公開前に実体を保持し、改名に成功するまで作成時のハンドルで内容を保護する。
+	// 公開前に実体を保持し、改名に成功するまで作成時のハンドルで内容を保護する
 	let result = (|| {
 		file.write_all(&bytes)?;
 		let owner = start.then(|| retain(&file)).transpose()?;
@@ -390,7 +390,7 @@ fn install(
  * 専用 STA で source を指すリンクを folder 内に作り、パスと取り消し情報を返します。
  * start でコマンド形式ならシステムの cmd.exe を介し、変数展開される名前を拒否します。
  * スタート用に既存の同一内容を再利用した場合とデスクトップ用は取り消し情報を返しません。
- * 失敗時は既存のリンクを保持し、作業ファイルを削除できなければその場所も返します。
+ * 失敗時は既存のリンクを保持し、作業ファイルを削除できなければその場所も返します
  */
 //------------------------------------------------------------------------------
 fn shortcut(source: &Path, folder: &Path, start: bool) -> io::Result<(PathBuf, Option<Created>)> {
@@ -404,9 +404,9 @@ fn shortcut(source: &Path, folder: &Path, start: bool) -> io::Result<(PathBuf, O
 	let directory = shell_menu::shell_path(parent)?;
 	let mut target = shell_menu::shell_path(source)?;
 	let mut args = OsString::new();
-	// デスクトップ用のリンクと EXE は元のファイルを直接指す。
+	// デスクトップ用のリンクと EXE は元のファイルを直接指す
 	if start && needs_launcher(source) {
-		// cmd.exe の引用符や環境変数展開でコマンドの意味が変わる入力を拒否する。
+		// cmd.exe の引用符や環境変数展開でコマンドの意味が変わる入力を拒否する
 		if target.iter().any(|c| matches!(*c, 10 | 13 | 34 | 37)) {
 			return Err(io::ErrorKind::InvalidInput.into());
 		}
@@ -419,7 +419,7 @@ fn shortcut(source: &Path, folder: &Path, start: bool) -> io::Result<(PathBuf, O
 	let args = windows::core::HSTRING::from(args.as_os_str());
 	let final_name = shell_menu::shell_path(&destination)?;
 	let bytes = link_bytes(&target, &directory, &args).map_err(io::Error::other)?;
-	// 同名の既存リンクを再利用しても、そのリンクの取り消し権限は取得しない。
+	// 同名の既存リンクを再利用しても、そのリンクの取り消し権限は取得しない
 	match install(folder, &destination, bytes, start) {
 		Ok(created) => Ok((destination, created)),
 		Err(error)
@@ -438,7 +438,7 @@ fn shortcut(source: &Path, folder: &Path, start: bool) -> io::Result<(PathBuf, O
 /**
  * 専用 STA で source の起動用リンクを folder に用意し、pin に登録を依頼します。
  * 成功時はリンクを残します。拒否や中止では今回作成したリンクだけを取り消し、
- * 取り消せない場合は作成先と両方の原因を返します。
+ * 取り消せない場合は作成先と両方の原因を返します
  */
 //------------------------------------------------------------------------------
 fn pin_launcher(
@@ -448,7 +448,7 @@ fn pin_launcher(
 ) -> io::Result<()> {
 	let (path, created) = shortcut(source, folder, true)?;
 	pin(&path).map_err(|cause| {
-		// 再利用したリンクを保ち、作成時の所有権がある場合だけ取り消す。
+		// 再利用したリンクを保ち、作成時の所有権がある場合だけ取り消す
 		match created {
 			Some(link) => {
 				let result = link.rollback(&path);
@@ -462,19 +462,19 @@ fn pin_launcher(
 //------------------------------------------------------------------------------
 /**
  * 専用 STA で job の選択済みの一件を処理し、リンク作成または登録依頼の成否を返します。
- * ピン留め拒否時は今回作ったリンクだけを照合して取り消し、削除できなければ場所も返します。
+ * ピン留め拒否時は今回作ったリンクだけを照合して取り消し、削除できなければ場所も返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn send(job: &Request) -> io::Result<()> {
-	// 複数選択の一部だけを処理しない。
+	// 複数選択の一部だけを処理しない
 	let [source] = job.paths.as_slice() else {
 		return Err(io::ErrorKind::InvalidInput.into());
 	};
-	// UI での選択後に消えたファイルや対象外の拡張子はシェルに渡さない。
+	// UI での選択後に消えたファイルや対象外の拡張子はシェルに渡さない
 	if !supported(source) || !source.is_file() {
 		return Err(io::ErrorKind::InvalidInput.into());
 	}
-	// ピン留めはデスクトップを経由せず、コマンド形式だけに起動用リンクを作る。
+	// ピン留めはデスクトップを経由せず、コマンド形式だけに起動用リンクを作る
 	match job.id {
 		DESKTOP => shortcut(source, &known(&FOLDERID_Desktop)?, false).map(drop),
 		PIN_START if needs_launcher(source) => {

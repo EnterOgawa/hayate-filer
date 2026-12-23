@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: workset_dialog.rs
- * - 概要: 所有者付きの入力画面と確認画面を共通化します。
- * - バージョン: 01.18.00
+ * - 概要: 所有者付きの入力画面と確認画面を共通化します
+ * - バージョン: 01.18.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -40,19 +40,19 @@ use super::{
 };
 use crate::worksets::{Workset, valid_name};
 
-// 所有者付き画面の WM_CLOSE は frame が CANCEL に変換する。
+// 所有者付き画面の WM_CLOSE は frame が CANCEL に変換する
 const OK: usize = 1;
 const CANCEL: usize = 2;
 
 //------------------------------------------------------------------------------
 /**
  * UI スレッドで主画面 ui の言語とフォントを借りて製品情報を表示します。
- * 閉じる操作でも画面の生成や入力の失敗時でも、選択や設定は変更しません。
+ * 閉じる操作でも画面の生成や入力の失敗時でも、選択や設定は変更しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn about(ui: &Screen) -> io::Result<()> {
 	let labels = ui.layout.language.labels();
-	// 更新元のビルド設定で判定し、最適化済みの開発版も区別する。
+	// 更新元のビルド設定で判定し、最適化済みの開発版も区別する
 	let channel = if super::updates::PUBLIC {
 		labels.about_public
 	} else {
@@ -69,11 +69,11 @@ pub(super) fn about(ui: &Screen) -> io::Result<()> {
 			8700,
 			(12, 12, 44, 44),
 		)?;
-		// SAFETY: 同じ UI スレッドの標準部品に実行形式の共有アイコンを貸す。解放は不要。
+		// SAFETY: 同じ UI スレッドの標準部品に実行形式の共有アイコンを貸す。解放は不要
 		unsafe {
 			wm::SendMessageW(icon, wm::STM_SETICON, frame::app_icon(false) as usize, 0);
 		}
-		// 著作権者はソースヘッダ、発行元はインストーラーの表記に合わせる。
+		// 著作権者はソースヘッダ、発行元はインストーラーの表記に合わせる
 		for (id, text, top) in [
 			(8701, crate::TITLE, 12),
 			(8703, build.as_str(), 34),
@@ -112,7 +112,7 @@ const PASSWORD_HINT: usize = 1067;
 //------------------------------------------------------------------------------
 /**
  * UI スレッドで owner の選択画像の original を編集し、拡張子を除く end までを選択します。
- * 不正名は訂正を促し、取消は None、生成や読み取り失敗はエラーを返します。
+ * 不正名は訂正を促し、取消は None、生成や読み取り失敗はエラーを返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn image_name(
@@ -134,7 +134,7 @@ pub(super) fn image_name(
 		let hint = modal.place(w!("STATIC"), t.rename_edit, 0, HINT, (12, 61, 396, 33))?;
 		let (_, cancel) = modal.buttons(t.key_ok, OK, 100)?;
 		modal.show(field);
-		// SAFETY: 同じスレッドの入力欄へ UTF-16 単位の範囲を渡す。
+		// SAFETY: 同じスレッドの入力欄へ UTF-16 単位の範囲を渡す
 		unsafe { wm::SendMessageW(field, cc::EM_SETSEL, 0, end as isize) };
 		while modal.accepted(cancel, Some(field))? {
 			if let Some(value) = input(field)?
@@ -142,7 +142,7 @@ pub(super) fn image_name(
 			{
 				return Ok(Some(value));
 			}
-			// SAFETY: 表示中の子に終端付きの案内を同期送信する。
+			// SAFETY: 表示中の子に終端付きの案内を同期送信する
 			unsafe {
 				check(wm::SetWindowTextW(hint, wide(t.rename_invalid).as_ptr()))?;
 				kb::SetFocus(field);
@@ -152,23 +152,23 @@ pub(super) fn image_name(
 	})
 }
 
-/// UI スレッドの所有者付きウィンドウと配置に必要な情報です。
+/// UI スレッドの所有者付きウィンドウと配置に必要な情報です
 pub(super) struct Modal<'a> {
-	/// 子ウィンドウがフォントを借用する主画面です。
+	/// 子ウィンドウがフォントを借用する主画面です
 	ui: &'a Screen,
-	/// `create` の呼び出し元が所有するウィンドウです。すべての子を所有します。
+	/// `create` の呼び出し元が所有するウィンドウです。すべての子を所有します
 	pub(super) handle: HWND,
-	/// この画面に対する操作中に無効にする所有者です。
+	/// この画面に対する操作中に無効にする所有者です
 	owner: HWND,
-	/// 既存の設定画面と同じ、配置の基準にする文字高です。
+	/// 既存の設定画面と同じ、配置の基準にする文字高です
 	pub(super) units: i32,
-	/// モーダル操作中に受け取った主画面の値通知を、終了後に順序を保って返します。
+	/// モーダル操作中に受け取った主画面の値通知を、終了後に順序を保って返します
 	deferred: std::cell::RefCell<Vec<wm::MSG>>,
 }
 
 impl Modal<'_> {
 	//------------------------------------------------------------------------------
-	/** 指定クラスと ID の子を同じ UI スレッドで作成し、親に対する矩形に配置します。失敗時は親が子を回収します。 */
+	/** 指定クラスと ID の子を同じ UI スレッドで作成し、親に対する矩形に配置します。失敗時は親が子を回収します */
 	//------------------------------------------------------------------------------
 	pub(super) fn place(
 		&self,
@@ -180,7 +180,7 @@ impl Modal<'_> {
 	) -> io::Result<HWND> {
 		let control = frame::child_of(&self.ui.frame, self.handle, class, label, style, id)?;
 		let scale = |value| value * self.units / 12;
-		// SAFETY: 子の生成直後に、所有する UI スレッドで配置する。
+		// SAFETY: 子の生成直後に、所有する UI スレッドで配置する
 		check(unsafe {
 			wm::MoveWindow(control, scale(x), scale(y), scale(width), scale(height), 0)
 		})?;
@@ -191,7 +191,7 @@ impl Modal<'_> {
 	/**
 	 * `top` に確定と取消のボタンを配置し、UI スレッドで借用するハンドルをその順に返します。
 	 * 確定の表示名は `caption`、既定枠のボタンは `default` で指定します。
-	 * `top` は [`Self::place`] と同じ単位です。作成失敗時は親が子を回収します。
+	 * `top` は [`Self::place`] と同じ単位です。作成失敗時は親が子を回収します
 	 */
 	//------------------------------------------------------------------------------
 	#[expect(
@@ -200,7 +200,7 @@ impl Modal<'_> {
 	)]
 	fn buttons(&self, caption: &str, default: usize, top: i32) -> io::Result<(HWND, HWND)> {
 		let style = |id| {
-			// キーボード移動時に使われる既定のボタン枠を指定する。
+			// キーボード移動時に使われる既定のボタン枠を指定する
 			wm::WS_TABSTOP
 				// Enter の既定操作に対応するボタンだけを強調する
 				| if id == default {
@@ -221,10 +221,10 @@ impl Modal<'_> {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 子を配置済みの画面を表示し、同じ UI スレッドで子 `focus` に入力を渡します。 */
+	/** 子を配置済みの画面を表示し、同じ UI スレッドで子 `focus` に入力を渡します */
 	//------------------------------------------------------------------------------
 	pub(super) fn show(&self, focus: HWND) {
-		// SAFETY: 呼び出し元は有効な画面を所有し、その直接の子へ入力を渡す。
+		// SAFETY: 呼び出し元は有効な画面を所有し、その直接の子へ入力を渡す
 		unsafe {
 			wm::ShowWindow(self.handle, wm::SW_SHOW);
 			kb::SetFocus(focus);
@@ -232,14 +232,14 @@ impl Modal<'_> {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 確定で `true`、取消・終了要求で `false` を返します。`field` は存在する場合だけ IME の状態を調べます。取得失敗時は操作を確定しません。 */
+	/** 確定で `true`、取消・終了要求で `false` を返します。`field` は存在する場合だけ IME の状態を調べます。取得失敗時は操作を確定しません */
 	//------------------------------------------------------------------------------
 	fn accepted(&self, cancel: HWND, field: Option<HWND>) -> io::Result<bool> {
 		Ok(self.next_action(cancel, field, &[])? == OK)
 	}
 
 	//------------------------------------------------------------------------------
-	/** 指定したボタンの操作番号を返します。終了は取消に変換し、複数行の編集欄には改行キーを渡します。 */
+	/** 指定したボタンの操作番号を返します。終了は取消に変換し、複数行の編集欄には改行キーを渡します */
 	//------------------------------------------------------------------------------
 	pub(super) fn next_action(
 		&self,
@@ -251,7 +251,7 @@ impl Modal<'_> {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで fields の IME と combo の展開を優先し、確定・取消・actions の番号を返します。取得失敗時は確定しません。 */
+	/** UI スレッドで fields の IME と combo の展開を優先し、確定・取消・actions の番号を返します。取得失敗時は確定しません */
 	//------------------------------------------------------------------------------
 	pub(super) fn next_action_fields(
 		&self,
@@ -264,7 +264,7 @@ impl Modal<'_> {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで next_action_fields と同じ入力を扱い、filter が返す 0 は消費、正数は操作として返し、None は通常配送します。取得失敗時は確定しません。 */
+	/** UI スレッドで next_action_fields と同じ入力を扱い、filter が返す 0 は消費、正数は操作として返し、None は通常配送します。取得失敗時は確定しません */
 	//------------------------------------------------------------------------------
 	pub(super) fn next_filtered(
 		&self,
@@ -275,19 +275,19 @@ impl Modal<'_> {
 		mut filter: impl FnMut(&wm::MSG) -> Option<usize>,
 	) -> io::Result<usize> {
 		let mut message = wm::MSG::default();
-		// IME の合成ウィンドウはダイアログの子ではないため、スレッド全体を対象にする。
+		// IME の合成ウィンドウはダイアログの子ではないため、スレッド全体を対象にする
 		loop {
-			// SAFETY: 現在のスレッドが所有する画面と書き込み可能なメッセージ領域を渡す。
+			// SAFETY: 現在のスレッドが所有する画面と書き込み可能なメッセージ領域を渡す
 			match unsafe { wm::GetMessageW(&raw mut message, null_mut(), 0, 0) } {
 				-1 => return Err(io::Error::last_os_error()),
 				0 => {
-					// SAFETY: 外側の UI ループに同じ終了コードを引き継ぐ。
+					// SAFETY: 外側の UI ループに同じ終了コードを引き継ぐ
 					unsafe { wm::PostQuitMessage(message.wParam as i32) };
 					return Ok(CANCEL);
 				}
 				_ => {}
 			}
-			// 無効化した画面と主画面の専用通知は、それぞれ外側のループで処理する。
+			// 無効化した画面と主画面の専用通知は、それぞれ外側のループで処理する
 			if (message.hwnd == self.ui.frame.handle || message.hwnd == self.owner)
 				&& matches!(
 					message.message,
@@ -296,10 +296,10 @@ impl Modal<'_> {
 				self.deferred.borrow_mut().push(message);
 				continue;
 			}
-			// SAFETY: 所有するダイアログの親子関係を照会し、外部の IME 通知はその宛先へ直接渡す。
+			// SAFETY: 所有するダイアログの親子関係を照会し、外部の IME 通知はその宛先へ直接渡す
 			if message.hwnd != self.handle && unsafe { wm::IsChild(self.handle, message.hwnd) } == 0
 			{
-				// SAFETY: 同じスレッドのキューから受け取った通知をそのまま同期配送する。
+				// SAFETY: 同じスレッドのキューから受け取った通知をそのまま同期配送する
 				unsafe {
 					wm::TranslateMessage(&message);
 					wm::DispatchMessageW(&message);
@@ -314,16 +314,16 @@ impl Modal<'_> {
 				}
 				return Ok(action);
 			}
-			// 画面の確定・取消と、IME の合成テキストに対する操作を区別する。
+			// 画面の確定・取消と、IME の合成テキストに対する操作を区別する
 			let key = message.wParam as u16;
-			// 候補の選択・取消で画面まで閉じないよう、展開中はコンボボックスに処理を任せる。
+			// 候補の選択・取消で画面まで閉じないよう、展開中はコンボボックスに処理を任せる
 			if message.message == wm::WM_KEYDOWN
 				&& matches!(key, kb::VK_RETURN | kb::VK_ESCAPE)
 				&& Some(message.hwnd) == combo
-				// SAFETY: 同じ UI スレッドで所有する子の展開状態だけを同期照会する。
+				// SAFETY: 同じ UI スレッドで所有する子の展開状態だけを同期照会する
 				&& unsafe { wm::SendMessageW(message.hwnd, wm::CB_GETDROPPEDSTATE, 0, 0) } != 0
 			{
-				// SAFETY: 入力先と同じスレッドのキューから取得したキーを元の宛先に渡す。
+				// SAFETY: 入力先と同じスレッドのキューから取得したキーを元の宛先に渡す
 				unsafe { wm::DispatchMessageW(&message) };
 				continue;
 			}
@@ -335,7 +335,7 @@ impl Modal<'_> {
 				(frame::COMMAND, id) if id == OK || id == CANCEL || actions.contains(&id) => {
 					return Ok(id);
 				}
-				// 変換を確定したキーの長押しでダイアログまで確定・取消しない。
+				// 変換を確定したキーの長押しでダイアログまで確定・取消しない
 				(wm::WM_KEYDOWN, _)
 					if !composing
 						&& matches!(key, kb::VK_RETURN | kb::VK_ESCAPE)
@@ -353,7 +353,7 @@ impl Modal<'_> {
 					if actions.is_empty() {
 						return Ok(OK);
 					}
-					// SAFETY: 入力元は上で確認したダイアログの子です。編集欄には通常の改行操作を配送します。
+					// SAFETY: 入力元は上で確認したダイアログの子です。編集欄には通常の改行操作を配送します
 					unsafe {
 						let id = wm::GetDlgCtrlID(message.hwnd) as usize;
 						// 呼び出し側が登録した操作番号だけを受け付ける
@@ -365,7 +365,7 @@ impl Modal<'_> {
 					}
 				}
 				_ => {
-					// SAFETY: OS から受け取った入力を、この画面と同じ UI スレッドで配送する。
+					// SAFETY: OS から受け取った入力を、この画面と同じ UI スレッドで配送する
 					unsafe {
 						// 変換中のキーはダイアログの決定操作に使わない
 						if composing || wm::IsDialogMessageW(self.handle, &message) == 0 {
@@ -383,7 +383,7 @@ impl Modal<'_> {
 /**
  * `ui` の中央に `caption` と製品バージョンを持つ画面を作り、同じ UI スレッドで `run` を呼びます。
  * `run` は画面と所有者のフォントを処理中だけ借用します。正常終了・失敗のいずれでも、
- * 主画面を有効に戻してからモーダル画面を破棄します。失敗時は操作を確定しません。
+ * 主画面を有効に戻してからモーダル画面を破棄します。失敗時は操作を確定しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn with_modal<T>(
@@ -398,7 +398,7 @@ pub(super) fn with_modal<T>(
 //------------------------------------------------------------------------------
 /**
  * 同じ UI スレッドの owner を操作中だけ無効にして run を実行します。
- * run が失敗した場合も所有者の有効状態を戻し、共有フォントを借りた画面と子を破棄します。
+ * run が失敗した場合も所有者の有効状態を戻し、共有フォントを借りた画面と子を破棄します
  */
 //------------------------------------------------------------------------------
 pub(super) fn with_modal_owner<T>(
@@ -410,7 +410,7 @@ pub(super) fn with_modal_owner<T>(
 ) -> io::Result<T> {
 	let modal = create_for(ui, owner, caption, (width, height), true)?;
 	let handle = modal.handle;
-	// SAFETY: 所有者は同じ UI スレッドで、画面を破棄するまで存続する。
+	// SAFETY: 所有者は同じ UI スレッドで、画面を破棄するまで存続する
 	let (was_enabled, focus) = unsafe {
 		let was_enabled = kb::IsWindowEnabled(owner);
 		let focus = kb::GetFocus();
@@ -418,7 +418,7 @@ pub(super) fn with_modal_owner<T>(
 		(was_enabled, focus)
 	};
 	let result = run(&modal);
-	// SAFETY: 所有者の状態を戻してから画面と子を一度だけ破棄する。復帰先は生存する所有者と子に限る。
+	// SAFETY: 所有者の状態を戻してから画面と子を一度だけ破棄する。復帰先は生存する所有者と子に限る
 	let destroyed = unsafe {
 		kb::EnableWindow(owner, was_enabled);
 		let destroyed = check(wm::DestroyWindow(handle));
@@ -430,7 +430,7 @@ pub(super) fn with_modal_owner<T>(
 	};
 	// 保留した通知を元の順でメッセージキューへ戻す
 	for msg in modal.deferred.into_inner() {
-		// SAFETY: 主画面と所有者の生存中に数値のみを運ぶ自前の通知を元の宛先に戻す。
+		// SAFETY: 主画面と所有者の生存中に数値のみを運ぶ自前の通知を元の宛先に戻す
 		check(unsafe { wm::PostMessageW(msg.hwnd, msg.message, msg.wParam, msg.lParam) })?;
 	}
 	let value = result?;
@@ -439,12 +439,12 @@ pub(super) fn with_modal_owner<T>(
 }
 
 //------------------------------------------------------------------------------
-/** この UI スレッドの入力欄 `field` から UTF-16 の入力を読み取ります。空欄は空文字列、不正な UTF-16 は `None` を返します。読み取りに失敗するとエラーを返します。 */
+/** この UI スレッドの入力欄 `field` から UTF-16 の入力を読み取ります。空欄は空文字列、不正な UTF-16 は `None` を返します。読み取りに失敗するとエラーを返します */
 //------------------------------------------------------------------------------
 fn input(field: HWND) -> io::Result<Option<String>> {
-	// SAFETY: 有効な EDIT にテキストの長さを同期照会する。
+	// SAFETY: 有効な EDIT にテキストの長さを同期照会する
 	let length = unsafe { wm::GetWindowTextLengthW(field) };
-	// 空欄は検証側で不正値として案内する。
+	// 空欄は検証側で不正値として案内する
 	if length == 0 {
 		return Ok(Some(String::new()));
 	}
@@ -452,9 +452,9 @@ fn input(field: HWND) -> io::Result<Option<String>> {
 		.checked_add(1)
 		.ok_or_else(|| io::Error::other("作業セット名の入力が長すぎます。"))?;
 	let mut text = vec![0_u16; capacity as usize];
-	// SAFETY: 終端分を含む UTF-16 コード単位数と一致する書き込み領域を貸す。
+	// SAFETY: 終端分を含む UTF-16 コード単位数と一致する書き込み領域を貸す
 	let copied = unsafe { wm::GetWindowTextW(field, text.as_mut_ptr(), capacity) };
-	// 長さ照会とコピーの間に入力は配送しない。途中まで読み取った名前は使わない。
+	// 長さ照会とコピーの間に入力は配送しない。途中まで読み取った名前は使わない
 	if copied != length {
 		return Err(io::Error::other("作業セット名を読み取れません。"));
 	}
@@ -462,14 +462,14 @@ fn input(field: HWND) -> io::Result<Option<String>> {
 }
 
 //------------------------------------------------------------------------------
-/** 同じ UI スレッドのパスワード欄から、終端を除く UTF-16 を消去付きの所有領域へ読み取ります。 */
+/** 同じ UI スレッドのパスワード欄から、終端を除く UTF-16 を消去付きの所有領域へ読み取ります */
 //------------------------------------------------------------------------------
 fn read_password(field: HWND) -> io::Result<Zeroizing<Vec<u16>>> {
-	// SAFETY: 現在の UI スレッドで所有する EDIT の長さだけを照会する。
+	// SAFETY: 現在の UI スレッドで所有する EDIT の長さだけを照会する
 	let length = unsafe { wm::GetWindowTextLengthW(field) };
 	let capacity = length.checked_add(1).ok_or(io::ErrorKind::InvalidData)?;
 	let mut password = Zeroizing::new(vec![0; capacity as usize]);
-	// SAFETY: 終端を含めた容量の書き込み領域を同期処理中だけ貸す。
+	// SAFETY: 終端を含めた容量の書き込み領域を同期処理中だけ貸す
 	let copied = unsafe { wm::GetWindowTextW(field, password.as_mut_ptr(), capacity) };
 	// 照会した長さと違う入力を認証に使わない
 	if copied != length {
@@ -485,7 +485,7 @@ fn read_password(field: HWND) -> io::Result<Zeroizing<Vec<u16>>> {
  * name は表示だけに用います。create が Some(true) なら ZIP、Some(false) なら 7z の作成用に
  * 確認欄を設け、None は解凍用とします。retry では前回の試行の失敗を案内します。
  * 確定入力は消去付きの終端なし UTF-16 を返します。取消は None、画面や読み取りの失敗はエラーを
- * 返し、入力値を保持しません。この画面内で書庫の読み書きは実行しません。
+ * 返し、入力値を保持しません。この画面内で書庫の読み書きは実行しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn archive_password(
@@ -508,7 +508,7 @@ pub(super) fn archive_password(
 			policy: create
 				.filter(|zip| !zip)
 				.map(|_| labels.archive_names_visible),
-			// 認証失敗後の再入力を最初の要求と区別する。
+			// 認証失敗後の再入力を最初の要求と区別する
 			notice: if retry {
 				labels.archive_wrong_password
 			} else {
@@ -522,7 +522,7 @@ pub(super) fn archive_password(
  * `ui` を所有するスレッドで設定バックアップのパスワードを受け付けます。
  * `import` が真なら入力は一欄、偽なら確認欄を設けます。いずれも空欄では確定しません。
  * 確定で終端を含まない消去付き UTF-16、取消で `None`、画面や入力の取得失敗でエラーを
- * 返します。設定とファイルには触れません。
+ * 返します。設定とファイルには触れません
  */
 pub(super) fn backup_password(
 	ui: &Screen,
@@ -544,28 +544,28 @@ pub(super) fn backup_password(
 	)
 }
 
-/// パスワード画面の構成と、認証に渡す前に確かめる条件です。
+/// パスワード画面の構成と、認証に渡す前に確かめる条件です
 struct PasswordPrompt<'a> {
-	/// ウィンドウタイトルと最初の入力欄の表示名です。
+	/// ウィンドウタイトルと最初の入力欄の表示名です
 	caption: &'a str,
-	/// 表示する対象名です。指定がある場合だけ上段を設けます。
+	/// 表示する対象名です。指定がある場合だけ上段を設けます
 	location: Option<&'a str>,
-	/// パスワードを再入力する欄を設けるかを示します。
+	/// パスワードを再入力する欄を設けるかを示します
 	confirmation: bool,
-	/// 空欄を拒否する場合の案内です。
+	/// 空欄を拒否する場合の案内です
 	required: Option<&'a str>,
-	/// ZIP の入力を印字可能な ASCII 99 文字以下に制限する場合の案内です。
+	/// ZIP の入力を印字可能な ASCII 99 文字以下に制限する場合の案内です
 	zip_hint: Option<&'a str>,
-	/// ZIP 固有の制限に代わる書庫形式の注意事項です。
+	/// ZIP 固有の制限に代わる書庫形式の注意事項です
 	policy: Option<&'a str>,
-	/// 最初の表示時に入力欄の下へ置く案内です。
+	/// 最初の表示時に入力欄の下へ置く案内です
 	notice: &'a str,
 }
 
 /**
  * 同じ UI スレッドの `owner` に対して `prompt` のパスワード画面を開きます。
  * 確定時は検査済みの消去付き UTF-16、取消時は `None` を返します。
- * 入力取得の失敗時はエラーを返し、確定・取消・失敗のどの場合も編集欄と履歴を破棄前に消します。
+ * 入力取得の失敗時はエラーを返し、確定・取消・失敗のどの場合も編集欄と履歴を破棄前に消します
  */
 fn password(
 	ui: &Screen,
@@ -573,7 +573,7 @@ fn password(
 	prompt: PasswordPrompt<'_>,
 ) -> io::Result<Option<Zeroizing<Vec<u16>>>> {
 	let labels = ui.layout.language.labels();
-	// 対象と入力条件の表示に必要な段だけを確保する。
+	// 対象と入力条件の表示に必要な段だけを確保する
 	let top = if prompt.location.is_some() { 39 } else { 12 };
 	let confirm_top = top + 49;
 	let policy_top = confirm_top + 46;
@@ -636,7 +636,7 @@ fn password(
 			} else {
 				None
 			};
-			// 書庫形式で異なるパスワードの制限を案内する。
+			// 書庫形式で異なるパスワードの制限を案内する
 			if let Some(policy) = policy {
 				modal.place(
 					w!("STATIC"),
@@ -677,7 +677,7 @@ fn password(
 					} else {
 						return Ok(Some(value));
 					};
-					// SAFETY: メッセージには案内文だけを渡し、有効な子の選択位置を同期設定する。
+					// SAFETY: メッセージには案内文だけを渡し、有効な子の選択位置を同期設定する
 					unsafe {
 						check(wm::SetWindowTextW(hint, wide(reason).as_ptr()))?;
 						kb::SetFocus(focus);
@@ -688,7 +688,7 @@ fn password(
 			})();
 			// 閉じる前にすべてのパスワード欄と取り消し履歴を消す
 			for &field in fields {
-				// SAFETY: 破棄前に自画面の EDIT の表示と取り消し履歴を消去する。
+				// SAFETY: 破棄前に自画面の EDIT の表示と取り消し履歴を消去する
 				unsafe {
 					wm::SetWindowTextW(field, w!(""));
 					wm::SendMessageW(field, cc::EM_EMPTYUNDOBUFFER, 0, 0);
@@ -705,7 +705,7 @@ fn password(
  * 文字が上下中央に収まるように入力枠を設定フォントに合わせます。
  * 前後の空白を取り除き、不正な名前では訂正できるよう入力欄を残します。
  * 取消は `None`、画面や入力の読み取りに失敗した場合はエラーを返します。
- * 作業セットやロック中のタブは変更しません。
+ * 作業セットやロック中のタブは変更しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn name(ui: &Screen, sets: &[Workset]) -> io::Result<Option<String>> {
@@ -718,7 +718,7 @@ pub(super) fn name(ui: &Screen, sets: &[Workset]) -> io::Result<Option<String>> 
 			PROMPT,
 			(12, 12, 396, 18),
 		)?;
-		// 単一行 EDIT は上端から描画するため、上下の枠と余白を文字高に加える。
+		// 単一行 EDIT は上端から描画するため、上下の枠と余白を文字高に加える
 		let field = frame::child_of(
 			&ui.frame,
 			modal.handle,
@@ -729,12 +729,12 @@ pub(super) fn name(ui: &Screen, sets: &[Workset]) -> io::Result<Option<String>> 
 		)?;
 		let height = ui.frame.px + 5;
 		let top = 31 * modal.units / 12 + (23 * modal.units / 12 - height) / 2;
-		// SAFETY: UI スレッドで表示前の子を元の入力領域の中央に配置する。
+		// SAFETY: UI スレッドで表示前の子を元の入力領域の中央に配置する
 		check(unsafe { wm::MoveWindow(field, modal.units, top, 33 * modal.units, height, 0) })?;
 		let hint = modal.place(w!("STATIC"), "", 0, HINT, (12, 61, 396, 33))?;
 		let (_, cancel) = modal.buttons(labels.key_ok, OK, 100)?;
 		modal.show(field);
-		// 確定を押すたびに検証し、正しい名前または取消を受け取るまで表示を続ける。
+		// 確定を押すたびに検証し、正しい名前または取消を受け取るまで表示を続ける
 		while modal.accepted(cancel, Some(field))? {
 			let text = input(field)?;
 			let value = text
@@ -744,7 +744,7 @@ pub(super) fn name(ui: &Screen, sets: &[Workset]) -> io::Result<Option<String>> 
 			let reason = match value {
 				Some(value) => {
 					let folded = value.to_lowercase();
-					// 永続化と同じ比較で既存名の上書きを防ぐ。
+					// 永続化と同じ比較で既存名の上書きを防ぐ
 					if !sets.iter().any(|set| set.name.to_lowercase() == folded) {
 						return Ok(Some(value.to_owned()));
 					}
@@ -752,7 +752,7 @@ pub(super) fn name(ui: &Screen, sets: &[Workset]) -> io::Result<Option<String>> 
 				}
 				None => labels.workset_invalid,
 			};
-			// SAFETY: 画面の子へ終端付きの文言と選択範囲を同期的に渡す。
+			// SAFETY: 画面の子へ終端付きの文言と選択範囲を同期的に渡す
 			unsafe {
 				check(wm::SetWindowTextW(hint, wide(reason).as_ptr()))?;
 				kb::SetFocus(field);
@@ -764,7 +764,7 @@ pub(super) fn name(ui: &Screen, sets: &[Workset]) -> io::Result<Option<String>> 
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで `name` の作業セットを表示し、削除を選んだ場合だけ `true` を返します。取消やエラーで作業セットを変更しません。 */
+/** UI スレッドで `name` の作業セットを表示し、削除を選んだ場合だけ `true` を返します。取消やエラーで作業セットを変更しません */
 //------------------------------------------------------------------------------
 pub(super) fn confirm(ui: &Screen, name: &str) -> io::Result<bool> {
 	let labels = ui.layout.language.labels();
@@ -776,14 +776,14 @@ pub(super) fn confirm(ui: &Screen, name: &str) -> io::Result<bool> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで確認文を表示します。取消に初期フォーカスを置き、失敗時には操作を確定しません。 */
+/** UI スレッドで確認文を表示します。取消に初期フォーカスを置き、失敗時には操作を確定しません */
 //------------------------------------------------------------------------------
 pub(super) fn question(ui: &Screen, title: &str, text: &str) -> io::Result<bool> {
 	question_for(ui, ui.frame.handle, title, text)
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで owner を借りて title と text を表示します。OK で true、取消で false を返し、失敗時は確定しません。 */
+/** UI スレッドで owner を借りて title と text を表示します。OK で true、取消で false を返し、失敗時は確定しません */
 //------------------------------------------------------------------------------
 pub(super) fn question_for(ui: &Screen, owner: HWND, title: &str, text: &str) -> io::Result<bool> {
 	let labels = ui.layout.language.labels();
@@ -796,7 +796,7 @@ pub(super) fn question_for(ui: &Screen, owner: HWND, title: &str, text: &str) ->
 			(12, 12, 396, 78),
 		)?;
 		let (_, cancel) = modal.buttons(labels.key_ok, CANCEL, 100)?;
-		// Enter だけで誤って削除しないよう、初期フォーカスを取消に置く。
+		// Enter だけで誤って削除しないよう、初期フォーカスを取消に置く
 		modal.show(cancel);
 		modal.accepted(cancel, None)
 	})
@@ -804,23 +804,23 @@ pub(super) fn question_for(ui: &Screen, owner: HWND, title: &str, text: &str) ->
 
 //------------------------------------------------------------------------------
 /**
- * UI スレッドでネットワーク上の削除を確認します。初期フォーカスと既定枠は OK に置きます。
+ * UI スレッドでネットワーク上の削除を確認します。初期フォーカスと既定枠は OK に置きます
  *
  * # Arguments
  *
- * - `ui`: 画面と共有フォントの所有者です。
- * - `title`: 製品名とバージョンを付ける前のタイトルです。
- * - `owner`: 確認中に無効化する操作元の画面です。
- * - `text`: 警告文と場所の表示を一つの改行でつないだ文字列です。警告文は画面の幅で折り返します。
+ * - `ui`: 画面と共有フォントの所有者です
+ * - `title`: 製品名とバージョンを付ける前のタイトルです
+ * - `owner`: 確認中に無効化する操作元の画面です
+ * - `text`: 警告文と場所の表示を一つの改行でつないだ文字列です。警告文は画面の幅で折り返します
  *
  * # Returns
  *
- * OK で `true`、取消・Esc・閉じる操作で `false` を返します。
+ * OK で `true`、取消・Esc・閉じる操作で `false` を返します
  *
  * # Errors
  *
  * 画面の作成、メッセージ取得、後始末に失敗した場合はエラーを返します。
- * 操作を確定した場合も、この関数内ではファイルを変更しません。
+ * 操作を確定した場合も、この関数内ではファイルを変更しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn confirm_network_delete(
@@ -839,7 +839,7 @@ pub(super) fn confirm_network_delete(
 			CONFIRM_TEXT,
 			(12, 12, 396, 34),
 		)?;
-		// 二行程度で折り返して表示し、長いパスはスクロールして末尾まで確認できるようにする。
+		// 二行程度で折り返して表示し、長いパスはスクロールして末尾まで確認できるようにする
 		modal.place(
 			w!("EDIT"),
 			location,
@@ -856,7 +856,7 @@ pub(super) fn confirm_network_delete(
 }
 
 //------------------------------------------------------------------------------
-/** 画像・動画用に主画面から独立した非表示画面を生成します。成功時は呼出元が同じ UI スレッドで破棄します。 */
+/** 画像・動画用に主画面から独立した非表示画面を生成します。成功時は呼出元が同じ UI スレッドで破棄します */
 //------------------------------------------------------------------------------
 pub(super) fn create<'a>(
 	ui: &'a Screen,
@@ -867,7 +867,7 @@ pub(super) fn create<'a>(
 }
 
 //------------------------------------------------------------------------------
-/** owner を基準に非表示画面を作成し、modal のときだけ owner の手前に固定します。失敗時は親を維持します。 */
+/** owner を基準に非表示画面を作成し、modal のときだけ owner の手前に固定します。失敗時は親を維持します */
 //------------------------------------------------------------------------------
 fn create_for<'a>(
 	ui: &'a Screen,
@@ -886,7 +886,7 @@ fn create_for<'a>(
 		..Default::default()
 	};
 	let mut parent = RECT::default();
-	// SAFETY: 登録済みクラスと有効な所有者、書き込み可能な矩形、終端付きのタイトルを貸す。
+	// SAFETY: 登録済みクラスと有効な所有者、書き込み可能な矩形、終端付きのタイトルを貸す
 	let handle = unsafe {
 		check(wm::AdjustWindowRectEx(&raw mut bounds, style, 0, extended))?;
 		check(wm::GetWindowRect(owner, &raw mut parent))?;

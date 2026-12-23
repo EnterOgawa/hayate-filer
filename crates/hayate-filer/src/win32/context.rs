@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: context.rs
- * - 概要: ファイル一覧の右クリックとキー操作を同じ選択対象に適用します。
- * - バージョン: 01.26.00
+ * - 概要: ファイル一覧の右クリックとキー操作を同じ選択対象に適用します
+ * - バージョン: 01.26.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -36,35 +36,35 @@ use windows_sys::Win32::{
 	UI::{Controls as cc, Input::KeyboardAndMouse as kb, WindowsAndMessaging as wm},
 };
 
-/// 空欄で作成するフォルダーと文書の操作番号。
+/// 空欄で作成するフォルダーと文書の操作番号
 const NEW_FOLDER: usize = 68;
 const NEW_TEXT: usize = 69;
-/// 一件目を比較用に登録するか、登録済みの項目と比較します。
+/// 一件目を比較用に登録するか、登録済みの項目と比較します
 const QUEUE_COMPARE: usize = 501;
-/// 比較用の登録だけを取り消します。
+/// 比較用の登録だけを取り消します
 const CLEAR_COMPARE: usize = 502;
-/// ファイル一覧から SHA-256 を計算します。
+/// ファイル一覧から SHA-256 を計算します
 const HASH: usize = 70;
 const GALLERY: usize = 77;
 const COPY_PATH: usize = 74;
-/// ファイル名の先頭にローカル日付を付けるメニュー番号です。
+/// ファイル名の先頭にローカル日付を付けるメニュー番号です
 const ADD_DATE: usize = 79;
-/// 直前の一括改名を取り消すメニュー操作です。
+/// 直前の一括改名を取り消すメニュー操作です
 const UNDO_BATCH: usize = 95;
 const ZIP_PASSWORD: usize = 75;
 const SEVEN_PASSWORD: usize = 76;
 
-/// ポップアップは作成した UI スレッド上でメニューを閉じた後に破棄します。
+/// ポップアップは作成した UI スレッド上でメニューを閉じた後に破棄します
 struct Popup(
-	/// CreatePopupMenu から受け取った有効なメニューハンドル。
+	/// CreatePopupMenu から受け取った有効なメニューハンドル
 	wm::HMENU,
 );
 impl Drop for Popup {
 	//------------------------------------------------------------------------------
-	/** Windows が追跡を終えたメニューを同じ UI スレッドで破棄します。 */
+	/** Windows が追跡を終えたメニューを同じ UI スレッドで破棄します */
 	//------------------------------------------------------------------------------
 	fn drop(&mut self) {
-		// SAFETY: 所有権を移していないメニューを一度だけ解放する。
+		// SAFETY: 所有権を移していないメニューを一度だけ解放する
 		unsafe {
 			wm::DestroyMenu(self.0);
 		}
@@ -72,14 +72,14 @@ impl Drop for Popup {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで子メニューを構築し、追加に成功した場合だけ親へ所有権を移します。 */
+/** UI スレッドで子メニューを構築し、追加に成功した場合だけ親へ所有権を移します */
 //------------------------------------------------------------------------------
 fn submenu(
 	menu: &Popup,
 	label: &str,
 	fill: impl FnOnce(&Popup) -> io::Result<()>,
 ) -> io::Result<()> {
-	// SAFETY: UI スレッドで作成したメニューを成功時のみ所有する。
+	// SAFETY: UI スレッドで作成したメニューを成功時のみ所有する
 	let handle = unsafe { wm::CreatePopupMenu() };
 	// メニューを確保できなければ子項目を組み立てない
 	if handle.is_null() {
@@ -87,7 +87,7 @@ fn submenu(
 	}
 	let child = Popup(handle);
 	fill(&child)?;
-	// SAFETY: 親と子は有効で、ラベルは同期呼び出し中に複製される。
+	// SAFETY: 親と子は有効で、ラベルは同期呼び出し中に複製される
 	frame::check(unsafe {
 		wm::AppendMenuW(menu.0, wm::MF_POPUP, child.0 as usize, wide(label).as_ptr())
 	})?;
@@ -96,7 +96,7 @@ fn submenu(
 }
 
 //------------------------------------------------------------------------------
-/** 共有メニューに形式一覧を追加します。単一ストリームはファイル一件だけに表示し、追加失敗時は子を破棄します。 */
+/** 共有メニューに形式一覧を追加します。単一ストリームはファイル一件だけに表示し、追加失敗時は子を破棄します */
 //------------------------------------------------------------------------------
 fn compression(menu: &Popup, label: &str, protected: &str, one_file: bool) -> io::Result<()> {
 	submenu(menu, label, |child| {
@@ -111,7 +111,7 @@ fn compression(menu: &Popup, label: &str, protected: &str, one_file: bool) -> io
 				}
 				// 単一ファイル用の先頭に一度だけ区切りを入れる
 				if !streams {
-					// SAFETY: 所有中のサブメニューに文字列なしの区切りを追加する。
+					// SAFETY: 所有中のサブメニューに文字列なしの区切りを追加する
 					frame::check(unsafe { wm::AppendMenuW(child.0, wm::MF_SEPARATOR, 0, null()) })?;
 					streams = true;
 				}
@@ -126,7 +126,7 @@ fn compression(menu: &Popup, label: &str, protected: &str, one_file: bool) -> io
 				"zst" => "Zstandard (.zst)".into(),
 				_ => ext.to_ascii_uppercase(),
 			};
-			// SAFETY: UI スレッド上で同期的にラベルを複製する。
+			// SAFETY: UI スレッド上で同期的にラベルを複製する
 			frame::check(unsafe {
 				wm::AppendMenuW(
 					child.0,
@@ -139,7 +139,7 @@ fn compression(menu: &Popup, label: &str, protected: &str, one_file: bool) -> io
 		// 保護付き作成をサポートする二形式を並べる
 		for (id, ext) in [(ZIP_PASSWORD, "ZIP (&P)"), (SEVEN_PASSWORD, "7z (&S)")] {
 			let text = wide(&format!("{ext} ({protected})…"));
-			// SAFETY: 子メニューの有効期間内に終端付き文字列を同期で複製させる。
+			// SAFETY: 子メニューの有効期間内に終端付き文字列を同期で複製させる
 			frame::check(unsafe { wm::AppendMenuW(child.0, wm::MF_STRING, id, text.as_ptr()) })?;
 		}
 		Ok(())
@@ -147,7 +147,7 @@ fn compression(menu: &Popup, label: &str, protected: &str, one_file: bool) -> io
 }
 
 //------------------------------------------------------------------------------
-/** 一覧の指定行または全行の選択を変更します。無効な行への変更は失敗します。 */
+/** 一覧の指定行または全行の選択を変更します。無効な行への変更は失敗します */
 //------------------------------------------------------------------------------
 pub(super) fn select(list: HWND, row: usize, state: u32) -> io::Result<()> {
 	let item = cc::LVITEMW {
@@ -161,20 +161,20 @@ pub(super) fn select(list: HWND, row: usize, state: u32) -> io::Result<()> {
 			},
 		..Default::default()
 	};
-	// SAFETY: 所有スレッドで一覧に同期送信し、借用した構造体は呼出し終了まで有効。
+	// SAFETY: 所有スレッドで一覧に同期送信し、借用した構造体は呼出し終了まで有効
 	frame::check(unsafe {
 		wm::SendMessageW(list, cc::LVM_SETITEMSTATE, row, &raw const item as isize)
 	} as i32)
 }
 
 //------------------------------------------------------------------------------
-/** マウスでは既存の複数選択を尊重し、空欄では解除します。キー操作では選択行付近の画面座標を返します。 */
+/** マウスでは既存の複数選択を尊重し、空欄では解除します。キー操作では選択行付近の画面座標を返します */
 //------------------------------------------------------------------------------
 pub(super) fn locate(list: HWND, position: isize) -> io::Result<POINT> {
 	// キーボード操作では対象行から表示位置を求める
 	if position == -1 {
 		let mut rect = RECT::default();
-		// SAFETY: 同一スレッドの一覧とローカル矩形を同期照会する。
+		// SAFETY: 同一スレッドの一覧とローカル矩形を同期照会する
 		unsafe {
 			let row = wm::SendMessageW(
 				list,
@@ -207,7 +207,7 @@ pub(super) fn locate(list: HWND, position: isize) -> io::Result<POINT> {
 		pt: point,
 		..Default::default()
 	};
-	// SAFETY: 一覧クライアント座標に変換し、有効な構造体にヒット位置を受け取る。
+	// SAFETY: 一覧クライアント座標に変換し、有効な構造体にヒット位置を受け取る
 	unsafe {
 		frame::check(Gdi::ScreenToClient(list, &mut hit.pt))?;
 		let row = wm::SendMessageW(list, cc::LVM_SUBITEMHITTEST, 0, &raw mut hit as isize);
@@ -231,31 +231,31 @@ pub(super) fn locate(list: HWND, position: isize) -> io::Result<POINT> {
 
 //------------------------------------------------------------------------------
 /**
- * 同じペインの選択二件を、与えられた順序で比較対象のパスに変換します。
+ * 同じペインの選択二件を、与えられた順序で比較対象のパスに変換します
  *
  * # Arguments
  *
- * - `pane`: 選択行と現在のフォルダを持つペイン。本呼出し中だけ借用します。
- * - `indices`: 表示順に並んだ、列挙結果に対する添字です。
+ * - `pane`: 選択行と現在のフォルダを持つペイン。本呼出し中だけ借用します
+ * - `indices`: 表示順に並んだ、列挙結果に対する添字です
  *
  * # Returns
  *
  * ファイル同士かフォルダ同士なら左、右の順にパスを返します。
- * 添字が無効、件数が二件以外、または種類が異なる場合は `None` です。
+ * 添字が無効、件数が二件以外、または種類が異なる場合は `None` です
  *
  * # Notes
  *
- * 一覧を所有する UI スレッドで呼び出します。ファイルアクセスや選択変更は行いません。
+ * 一覧を所有する UI スレッドで呼び出します。ファイルアクセスや選択変更は行いません
  */
 //------------------------------------------------------------------------------
 pub(super) fn comparison_paths(pane: &Pane, indices: &[usize]) -> Option<[PathBuf; 2]> {
-	// 比較の左右は一覧で上に表示された項目から順に割り当てる。
+	// 比較の左右は一覧で上に表示された項目から順に割り当てる
 	let [left, right] = *indices else {
 		return None;
 	};
 	let left = pane.entries.get(left)?;
 	let right = pane.entries.get(right)?;
-	// 同種の比較に限り、現在のフォルダから操作対象を確定する。
+	// 同種の比較に限り、現在のフォルダから操作対象を確定する
 	if left.is_dir != right.is_dir {
 		return None;
 	}
@@ -265,23 +265,23 @@ pub(super) fn comparison_paths(pane: &Pane, indices: &[usize]) -> Option<[PathBu
 
 //------------------------------------------------------------------------------
 /**
- * 選択対象と現在のキー設定に応じてコンテキストメニューを表示します。
+ * 選択対象と現在のキー設定に応じてコンテキストメニューを表示します
  *
  * # Arguments
  *
- * - `ui`: メニューの所有ウィンドウ、表示言語、キー設定を持つ画面。
- * - `point`: メニューを表示するスクリーン座標。
- * - `pane`: 選択対象を含むペイン。
- * - `indices`: ペインの有効な選択行の添字。空の場合は背景メニューを表示します。
- * - `can_compare`: 選択対象で比較を開始できる場合は真です。
+ * - `ui`: メニューの所有ウィンドウ、表示言語、キー設定を持つ画面
+ * - `point`: メニューを表示するスクリーン座標
+ * - `pane`: 選択対象を含むペイン
+ * - `indices`: ペインの有効な選択行の添字。空の場合は背景メニューを表示します
+ * - `can_compare`: 選択対象で比較を開始できる場合は真です
  *
  * # Returns
  *
- * 選ばれた操作番号を返します。取消はゼロを返します。
+ * 選ばれた操作番号を返します。取消はゼロを返します
  *
  * # Errors
  *
- * メニューや項目を作成できない場合はエラーを返します。
+ * メニューや項目を作成できない場合はエラーを返します
  *
  * # Notes
  *
@@ -290,7 +290,7 @@ pub(super) fn comparison_paths(pane: &Pane, indices: &[usize]) -> Option<[PathBu
  * 背景メニューの FTP / SFTP 転送とお気に入りの追加は操作したペインの現在のフォルダを対象にします。
  * 対応画像を二件以上選択した場合にサムネイル表示を提示します。
  * 選択された項目がすべて読取対応の書庫の場合に解凍を提示します。
- * UI スレッドで呼び出します。対象ファイルを読み取ったり変更したりしません。
+ * UI スレッドで呼び出します。対象ファイルを読み取ったり変更したりしません
  */
 //------------------------------------------------------------------------------
 fn choose(
@@ -301,7 +301,7 @@ fn choose(
 	can_compare: bool,
 ) -> io::Result<usize> {
 	let t = ui.layout.language.labels();
-	// SAFETY: 戻り値が有効な場合だけ所有する。
+	// SAFETY: 戻り値が有効な場合だけ所有する
 	let handle = unsafe { wm::CreatePopupMenu() };
 	// 親メニューの作成に失敗したら組み立てを中断する
 	if handle.is_null() {
@@ -310,7 +310,7 @@ fn choose(
 	let menu = Popup(handle);
 	let add = |id: usize, label: &str| {
 		let text = match ui.bindings.get(id) {
-			// フォルダ上の貼り付けは、現在地を宛先とするキー操作とは異なる。
+			// フォルダ上の貼り付けは、現在地を宛先とするキー操作とは異なる
 			_ if id == PASTE && !indices.is_empty() => label.to_owned(),
 			Some(key) => format!("{label}\t{}", key.label()),
 			None => label.to_owned(),
@@ -321,15 +321,15 @@ fn choose(
 		} else {
 			wm::MF_STRING
 		};
-		// SAFETY: Windows は同期呼び出し中に終端付きラベルをコピーする。
+		// SAFETY: Windows は同期呼び出し中に終端付きラベルをコピーする
 		frame::check(unsafe { wm::AppendMenuW(menu.0, flags, id, wide(&text).as_ptr()) })
 	};
-	// 登録先の名前に含まれる & をメニューのアクセスキーとして扱わせない。
+	// 登録先の名前に含まれる & をメニューのアクセスキーとして扱わせない
 	let clear_label = ui.compare_queue.as_ref().map(|left| {
 		let name = left.path.file_name().unwrap_or_default().to_string_lossy();
 		format!("{}  ({})", t.compare_queue_clear, name.replace('&', "&&"))
 	});
-	// 選択がない場合は、現在のフォルダーから開始できる操作を表示する。
+	// 選択がない場合は、現在のフォルダーから開始できる操作を表示する
 	if indices.is_empty() {
 		add(PASTE, t.context_paste)?;
 		add(SELECT_ALL, t.context_all)?;
@@ -337,7 +337,7 @@ fn choose(
 		submenu(&menu, t.context_new, |child| {
 			// 作成できる項目の種類に合わせて文言を設定する
 			for (id, title) in [(NEW_FOLDER, t.create_folder), (NEW_TEXT, t.create_text)] {
-				// SAFETY: 子メニューは構築中で、文字列は呼び出し中に複製される。
+				// SAFETY: 子メニューは構築中で、文字列は呼び出し中に複製される
 				frame::check(unsafe {
 					wm::AppendMenuW(child.0, wm::MF_STRING, id, wide(title).as_ptr())
 				})?;
@@ -346,7 +346,7 @@ fn choose(
 		})?;
 		add(0, "")?;
 		add(super::favorite_menu::ADD, t.context_favorite_add)?;
-		// 空欄からも登録を解除できるようにする。
+		// 空欄からも登録を解除できるようにする
 		if let Some(label) = &clear_label {
 			add(CLEAR_COMPARE, label)?;
 		}
@@ -374,7 +374,7 @@ fn choose(
 							(file_job::DESKTOP, t.context_desktop),
 							(file_job::PIN_START, t.context_pin_start),
 						] {
-							// SAFETY: 構築中の子メニューが同期呼び出しで表示名を複製する。
+							// SAFETY: 構築中の子メニューが同期呼び出しで表示名を複製する
 							frame::check(unsafe {
 								wm::AppendMenuW(child.0, wm::MF_STRING, id, wide(title).as_ptr())
 							})?;
@@ -401,7 +401,7 @@ fn choose(
 			t.archive_protected,
 			indices.len() == 1 && !pane.entries[indices[0]].is_dir,
 		)?;
-		// 選択全体を解凍できる場合に限り、共通の解凍操作を表示する。
+		// 選択全体を解凍できる場合に限り、共通の解凍操作を表示する
 		if indices.iter().all(|&i| {
 			let entry = &pane.entries[i];
 			let path = Path::new(&entry.name);
@@ -410,7 +410,7 @@ fn choose(
 			add(file_job::EXTRACT, t.context_extract)?;
 		}
 		add(0, "")?;
-		// 二件のファイルまたは二件のフォルダを確定済みの場合だけ提示する。
+		// 二件のファイルまたは二件のフォルダを確定済みの場合だけ提示する
 		if indices
 			.iter()
 			.filter(|&&i| {
@@ -422,7 +422,7 @@ fn choose(
 		{
 			add(GALLERY, t.gallery_menu)?;
 		}
-		// 選択中の全項目が PDF の場合だけページ操作を提示する。
+		// 選択中の全項目が PDF の場合だけページ操作を提示する
 		if !indices.is_empty()
 			&& indices.iter().all(|&i| {
 				let entry = &pane.entries[i];
@@ -442,7 +442,7 @@ fn choose(
 		if can_compare {
 			add(COMPARE, t.compare_title)?;
 		}
-		// 同じ項目や異種の組では比較を開始せず、解除だけを提示する。
+		// 同じ項目や異種の組では比較を開始せず、解除だけを提示する
 		if let Some(right) = compare::Target::single(pane, indices) {
 			match &ui.compare_queue {
 				None => add(QUEUE_COMPARE, t.compare_queue_add)?,
@@ -450,7 +450,7 @@ fn choose(
 				Some(_) => {}
 			}
 		}
-		// 直接二件を比較する場合も登録を取り消せる。
+		// 直接二件を比較する場合も登録を取り消せる
 		if let Some(label) = &clear_label {
 			add(CLEAR_COMPARE, label)?;
 		}
@@ -462,7 +462,7 @@ fn choose(
 		add(file_job::PROPERTIES, t.context_properties)?;
 		add(file_job::NATIVE, t.context_native)?;
 	}
-	// SAFETY: 選択番号を戻り値で受け取り、再入中は UI 状態をコールバックへ公開しない。
+	// SAFETY: 選択番号を戻り値で受け取り、再入中は UI 状態をコールバックへ公開しない
 	Ok(
 		super::theme::menu::track(ui.frame.handle, menu.0, || unsafe {
 			wm::TrackPopupMenuEx(
@@ -477,18 +477,18 @@ fn choose(
 	)
 }
 
-/// 一覧の操作を起動した入力と、その入力に必要な値です。
+/// 一覧の操作を起動した入力と、その入力に必要な値です
 pub(super) enum Invocation {
-	/// コンテキストメニューを開いて操作を選択します。
+	/// コンテキストメニューを開いて操作を選択します
 	Menu {
-		/// `WM_CONTEXTMENU` が示す座標（スクリーン画素）。キーボードで開く場合は `-1`。
+		/// `WM_CONTEXTMENU` が示す座標（スクリーン画素）。キーボードで開く場合は `-1`
 		position: isize,
 	},
-	/// キー設定で照合済みのショートカットを実行します。
+	/// キー設定で照合済みのショートカットを実行します
 	Shortcut {
-		/// 照合で得た操作番号。
+		/// 照合で得た操作番号
 		command: usize,
-		/// 照合に使用した仮想キーと修飾状態。
+		/// 照合に使用した仮想キーと修飾状態
 		key: Key,
 	},
 }
@@ -496,30 +496,30 @@ pub(super) enum Invocation {
 //------------------------------------------------------------------------------
 /**
  * 一覧から対象を確定し、ショートカットまたはメニューの操作を処理します。
- * ごみ箱への移動では、修飾なしの Delete 以外でアプリの確認画面を表示します。
+ * ごみ箱への移動では、修飾なしの Delete 以外でアプリの確認画面を表示します
  *
  * # Arguments
  *
- * - `ui`: 一覧、選択、表示言語を所有する画面。
- * - `jobs`: 実行中のファイル操作と新規依頼を管理する状態。
- * - `list`: 通知を受けた一覧のハンドル。呼出し中だけ借用します。
- * - `invocation`: 操作を開始したメニューまたは照合済みのショートカット。
+ * - `ui`: 一覧、選択、表示言語を所有する画面
+ * - `jobs`: 実行中のファイル操作と新規依頼を管理する状態
+ * - `list`: 通知を受けた一覧のハンドル。呼出し中だけ借用します
+ * - `invocation`: 操作を開始したメニューまたは照合済みのショートカット
  *
  * # Returns
  *
  * 操作や依頼を受け付けた場合、または開始できない理由を表示した場合は `Ok(())` を返します。
- * 取消時や選択が必要な操作で選択がない場合も `Ok(())` を返し、依頼を出しません。
+ * 取消時や選択が必要な操作で選択がない場合も `Ok(())` を返し、依頼を出しません
  *
  * # Errors
  *
  * メニュー、状態表示などの更新に失敗した場合はエラーを返します。
- * 依頼の受付後に状態表示が失敗した場合、受理した操作はそのまま実行されます。
+ * 依頼の受付後に状態表示が失敗した場合、受理した操作はそのまま実行されます
  *
  * # Notes
  *
  * UI スレッドで呼び出します。ファイル操作にはこの呼出しで確定したパスを渡します。
  * リモート接続の操作は、同じ一覧を対象にして転送画面または SSH ターミナルに渡します。
- * 比較キューは操作開始時の単一選択からパスを複製します。メニュー取消時は登録を維持します。
+ * 比較キューは操作開始時の単一選択からパスを複製します。メニュー取消時は登録を維持します
  */
 //------------------------------------------------------------------------------
 pub(super) fn dispatch(
@@ -544,7 +544,7 @@ pub(super) fn dispatch(
 		view::sync(ui)?;
 	}
 	status::clear_notice(ui);
-	// SAFETY: 表示中の同じスレッドの一覧にフォーカスを戻す。
+	// SAFETY: 表示中の同じスレッドの一覧にフォーカスを戻す
 	unsafe {
 		kb::SetFocus(list);
 	}
@@ -584,9 +584,9 @@ pub(super) fn dispatch(
 			return Ok(());
 		}
 		QUEUE_COMPARE => {
-			// 操作開始時の選択以外から比較対象を補わない。
+			// 操作開始時の選択以外から比較対象を補わない
 			if let Some(target) = compare::Target::single(pane, &indices) {
-				// 一件目はフォルダを移動した後も左側に保持する。
+				// 一件目はフォルダを移動した後も左側に保持する
 				if ui.compare_queue.is_none() {
 					let message = format!("{}  {}", t.compare_queued, target.path.display());
 					ui.compare_queue = Some(target);
@@ -662,7 +662,7 @@ pub(super) fn dispatch(
 			.map(|i| folder.join(&pane.entries[i].name))
 			.collect()
 	};
-	// ダイアログで確定した並びと範囲をそのまま作業スレッドに渡す。
+	// ダイアログで確定した並びと範囲をそのまま作業スレッドに渡す
 	if id == file_job::PDF_PAGES {
 		return match super::pdf_pages_dialog::choose(ui, paths) {
 			Ok(Some((paths, ranges))) => {
@@ -712,13 +712,13 @@ pub(super) fn dispatch(
 		};
 		return status::notice(ui, message);
 	}
-	// Del 単独の確認省略はローカル固定ドライブの場合だけワーカーが適用する。
+	// Del 単独の確認省略はローカル固定ドライブの場合だけワーカーが適用する
 	let id = if id == RECYCLE && skip_recycle_confirmation {
 		file_job::DELETE_KEY
 	} else {
 		id
 	};
-	// SAFETY: クリップボード本体を開かず、変更通番だけを取得する。
+	// SAFETY: クリップボード本体を開かず、変更通番だけを取得する
 	let sequence = unsafe { DataExchange::GetClipboardSequenceNumber() };
 	jobs.submit(
 		ui,
@@ -734,7 +734,7 @@ pub(super) fn dispatch(
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで検索一覧の選択に対する操作を選びます。取消は 0、メニュー作成失敗はエラーです。 */
+/** UI スレッドで検索一覧の選択に対する操作を選びます。取消は 0、メニュー作成失敗はエラーです */
 //------------------------------------------------------------------------------
 pub(super) fn search_menu(
 	owner: HWND,
@@ -756,7 +756,7 @@ pub(super) fn search_menu(
 /**
  * ツリーで確定した path と画面座標 point に対し、UI スレッドで専用メニューを開きます。
  * ui の選択は開く操作だけで変え、PC・ドライブとシェル操作は jobs に渡します。
- * 取消では操作せず、メニュー生成や画面更新の失敗は呼び出し元へ返します。
+ * 取消では操作せず、メニュー生成や画面更新の失敗は呼び出し元へ返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn tree_menu(
@@ -768,7 +768,7 @@ pub(super) fn tree_menu(
 	const OPEN_FOLDER: usize = 601;
 	const OPEN_TAB: usize = 602;
 	let t = ui.layout.language.labels();
-	// PC とルートは専用 STA でシェルが提供する機器固有の操作も調べる。
+	// PC とルートは専用 STA でシェルが提供する機器固有の操作も調べる
 	let id = if path.as_os_str().is_empty() {
 		file_job::COMPUTER_MENU
 	} else if path.parent().is_none() && super::tree::drive_index(&path).is_some() {
@@ -784,7 +784,7 @@ pub(super) fn tree_menu(
 			(file_job::PROPERTIES, t.context_properties.into()),
 			(file_job::NATIVE, t.context_native.into()),
 		];
-		// UNC 共有自体にはコピー元を特定できる親フォルダーがない。
+		// UNC 共有自体にはコピー元を特定できる親フォルダーがない
 		if path.parent().is_some() {
 			choices.insert(3, (COPY, t.context_copy.into()));
 		}
@@ -813,13 +813,13 @@ pub(super) fn tree_menu(
 		}
 		_ => {}
 	}
-	// クリップボード操作でも右ペインの選択を参照せず、右クリック先だけを渡す。
+	// クリップボード操作でも右ペインの選択を参照せず、右クリック先だけを渡す
 	let paths = if id == file_job::COMPUTER_MENU {
 		Vec::new()
 	} else {
 		vec![path]
 	};
-	// SAFETY: クリップボードを開かず、現在の変更番号だけを取得します。
+	// SAFETY: クリップボードを開かず、現在の変更番号だけを取得します
 	let sequence = unsafe { DataExchange::GetClipboardSequenceNumber() };
 	jobs.submit(
 		ui,
@@ -835,10 +835,10 @@ pub(super) fn tree_menu(
 }
 
 //------------------------------------------------------------------------------
-/** 所有画面の UI スレッドで番号 0 を区切りとする操作一覧を表示し、選択した番号を返します。取消は 0、生成失敗はエラーです。 */
+/** 所有画面の UI スレッドで番号 0 を区切りとする操作一覧を表示し、選択した番号を返します。取消は 0、生成失敗はエラーです */
 //------------------------------------------------------------------------------
 pub(super) fn item_menu(owner: HWND, point: POINT, items: &[(usize, String)]) -> io::Result<usize> {
-	// SAFETY: 独立したメニューを作り、表示終了まで Popup が唯一の所有者となる。
+	// SAFETY: 独立したメニューを作り、表示終了まで Popup が唯一の所有者となる
 	let menu = Popup(unsafe { wm::CreatePopupMenu() });
 	// メニューを作れない場合は OS の失敗を返す
 	if menu.0.is_null() {
@@ -852,10 +852,10 @@ pub(super) fn item_menu(owner: HWND, point: POINT, items: &[(usize, String)]) ->
 		} else {
 			wm::MF_STRING
 		};
-		// SAFETY: UTF-16 文字列はメニューへの複製が終わるまで有効。
+		// SAFETY: UTF-16 文字列はメニューへの複製が終わるまで有効
 		frame::check(unsafe { wm::AppendMenuW(menu.0, flags, id, wide(text).as_ptr()) })?;
 	}
-	// SAFETY: 同じ UI スレッドの一覧画面を所有者とし、選んだ番号だけを受け取る。
+	// SAFETY: 同じ UI スレッドの一覧画面を所有者とし、選んだ番号だけを受け取る
 	Ok(super::theme::menu::track(owner, menu.0, || unsafe {
 		wm::TrackPopupMenuEx(
 			menu.0,

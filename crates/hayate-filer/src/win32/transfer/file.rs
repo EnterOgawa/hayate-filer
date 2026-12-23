@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: file.rs
- * - 概要: 通常ファイルを進捗通知付きでコピーし、同じフォルダで上書きせずに確定します。
- * - バージョン: 01.05.01
+ * - 概要: 通常ファイルを進捗通知付きでコピーし、同じフォルダで上書きせずに確定します
+ * - バージョン: 01.05.02
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -48,10 +48,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 use crate::win32::rename::rename_handle;
 
 //------------------------------------------------------------------------------
-/** UNC とネットワークドライブを区別せずに識別します。ドライブ照会はワーカーで行います。 */
+/** UNC とネットワークドライブを区別せずに識別します。ドライブ照会はワーカーで行います */
 //------------------------------------------------------------------------------
 pub(in crate::win32) fn network(path: &Path) -> bool {
-	// ドライブや共有の接頭辞がないパスはネットワーク転送の対象にしない。
+	// ドライブや共有の接頭辞がないパスはネットワーク転送の対象にしない
 	let Some(Component::Prefix(prefix)) = path.components().next() else {
 		return false;
 	};
@@ -59,28 +59,28 @@ pub(in crate::win32) fn network(path: &Path) -> bool {
 		Prefix::UNC(..) | Prefix::VerbatimUNC(..) => true,
 		Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => {
 			let root = [u16::from(drive), 58, 92, 0];
-			// SAFETY: ドライブ文字と区切りを含む終端付きルートを同期呼出し中だけ渡す。
+			// SAFETY: ドライブ文字と区切りを含む終端付きルートを同期呼出し中だけ渡す
 			unsafe { win::GetDriveTypeW(root.as_ptr()) == 4 }
 		}
 		_ => false,
 	}
 }
 
-/// 同期コピーが戻るまでワーカーが所有する進捗です。通知間で共有する値だけを原子的に扱います。
+/// 同期コピーが戻るまでワーカーが所有する進捗です。通知間で共有する値だけを原子的に扱います
 struct Progress<'a> {
-	/// ジョブ全体の停止要求。通知を待たずに完了した場合も確定前に検査します。
+	/// ジョブ全体の停止要求。通知を待たずに完了した場合も確定前に検査します
 	stop: &'a AtomicBool,
-	/// 他のファイルと共有する実転送量（byte）。失敗・中断分も含めます。
+	/// 他のファイルと共有する実転送量（byte）。失敗・中断分も含めます
 	bytes: &'a AtomicU64,
-	/// このファイルで加算済みの累計（byte）。ストリーム切替時にも維持します。
+	/// このファイルで加算済みの累計（byte）。ストリーム切替時にも維持します
 	reported: AtomicU64,
-	/// 最初のストリームの作成時に複製した宛先ハンドル、または複製できなかった原因です。
+	/// 最初のストリームの作成時に複製した宛先ハンドル、または複製できなかった原因です
 	output: OnceLock<io::Result<OwnedHandle>>,
 }
 
 impl<'a> Progress<'a> {
 	//------------------------------------------------------------------------------
-	/** 一件の転送の間、ジョブの stop と bytes を借り、進捗と作業ファイルの所有状態を初期化します。 */
+	/** 一件の転送の間、ジョブの stop と bytes を借り、進捗と作業ファイルの所有状態を初期化します */
 	//------------------------------------------------------------------------------
 	fn new(stop: &'a AtomicBool, bytes: &'a AtomicU64) -> Self {
 		Self {
@@ -92,11 +92,11 @@ impl<'a> Progress<'a> {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 完了通知で示された実転送量の増分だけを加算します。通知が遅れても二重加算しません。 */
+	/** 完了通知で示された実転送量の増分だけを加算します。通知が遅れても二重加算しません */
 	//------------------------------------------------------------------------------
 	fn record(&self, current: u64) {
 		let previous = self.reported.fetch_max(current, Ordering::Relaxed);
-		// 累計値が増えた分だけ加算し、同じ区間を二重に数えない。
+		// 累計値が増えた分だけ加算し、同じ区間を二重に数えない
 		if current > previous {
 			self.bytes.fetch_add(current - previous, Ordering::Relaxed);
 		}
@@ -106,69 +106,69 @@ impl<'a> Progress<'a> {
 //------------------------------------------------------------------------------
 /**
  * 作成直後の destination を一度だけ複製して progress に残します。失敗時は原因を記録して偽を返します。
- * OS が所有する原本を閉じず、複製は転送失敗時または確定・回収後にワーカーが閉じます。
+ * OS が所有する原本を閉じず、複製は転送失敗時または確定・回収後にワーカーが閉じます
  *
  * # Safety
  *
- * 無効値以外の destination は、転送通知中に OS が保持する宛先のハンドルであること。
+ * 無効値以外の destination は、転送通知中に OS が保持する宛先のハンドルであること
  */
 //------------------------------------------------------------------------------
 unsafe fn retain_output(progress: &Progress<'_>, destination: HANDLE) -> bool {
 	progress
 		.output
 		.get_or_init(|| {
-			// 無効値や疑似ハンドルを複製せず、コピーの続行を拒否する。
+			// 無効値や疑似ハンドルを複製せず、コピーの続行を拒否する
 			if destination.is_null() || destination == INVALID_HANDLE_VALUE {
 				return Err(io::ErrorKind::InvalidData.into());
 			}
-			// SAFETY: OS が通知中に有効な宛先を貸す。借用は複製が終わるまでに限る。
+			// SAFETY: OS が通知中に有効な宛先を貸す。借用は複製が終わるまでに限る
 			unsafe { BorrowedHandle::borrow_raw(destination) }.try_clone_to_owned()
 		})
 		.is_ok()
 }
 
-/// 転送開始前に選択し、開始後には変更しない方式です。
+/// 転送開始前に選択し、開始後には変更しない方式です
 #[derive(Clone, Copy)]
 enum Method {
-	/// Windows にバッファ管理を任せる通常コピーです。
+	/// Windows にバッファ管理を任せる通常コピーです
 	Regular,
-	/// 共有への大容量送信で I/O サイズを指定します。
+	/// 共有への大容量送信で I/O サイズを指定します
 	Large {
-		/// 未割り当て領域の維持を要求するかどうかです。
+		/// 未割り当て領域の維持を要求するかどうかです
 		sparse: bool,
 	},
 }
 
-/// 排他作成とコピーが成功した作業ファイルです。確定または削除の責任を `commit` へ移します。
+/// 排他作成とコピーが成功した作業ファイルです。確定または削除の責任を `commit` へ移します
 struct Staged {
-	/// 回収失敗時の診断専用の作業名です。
+	/// 回収失敗時の診断専用の作業名です
 	path: PathBuf,
-	/// 作成時の宛先を複製したハンドル。非同期 I/O 用のため改名と回収のみに使います。
+	/// 作成時の宛先を複製したハンドル。非同期 I/O 用のため改名と回収のみに使います
 	output: OwnedHandle,
-	/// 同じ親フォルダ内の終端を除いた UTF-16 完成名です。
+	/// 同じ親フォルダ内の終端を除いた UTF-16 完成名です
 	target: Vec<u16>,
 }
 
 //------------------------------------------------------------------------------
 /**
- * ワーカー上で通常ファイル一件をコピーし、転送が完了したファイルだけを確定します。
+ * ワーカー上で通常ファイル一件をコピーし、転送が完了したファイルだけを確定します
  *
  * # Arguments
  *
- * - `source`: 呼び出し側で通常ファイルと確認した転送元の絶対パス。
- * - `destination`: 作成済みのフォルダ内に置く完成ファイルの絶対パス。
- * - `stop`: ジョブ内で共有する停止要求。処理中に解除しません。
- * - `bytes`: 他のワーカーと合算する実転送量（byte）。確定件数とは独立に更新します。
+ * - `source`: 呼び出し側で通常ファイルと確認した転送元の絶対パス
+ * - `destination`: 作成済みのフォルダ内に置く完成ファイルの絶対パス
+ * - `stop`: ジョブ内で共有する停止要求。処理中に解除しません
+ * - `bytes`: 他のワーカーと合算する実転送量（byte）。確定件数とは独立に更新します
  *
  * # Returns
  *
- * 完成名への変更が成功すれば、以後の停止要求によらず成功を返します。
+ * 完成名への変更が成功すれば、以後の停止要求によらず成功を返します
  *
  * # Errors
  *
  * 確定前の停止は `Interrupted`、競合や入出力失敗は対応するエラーを返します。
  * 元ファイルと既存の宛先を維持し、確定できなかった作業ファイルは削除を試みます。
- * 削除にも失敗した場合は作業名と両方のエラーを返します。
+ * 削除にも失敗した場合は作業名と両方のエラーを返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn copy(
@@ -183,7 +183,7 @@ pub(super) fn copy(
 //------------------------------------------------------------------------------
 /**
  * ワーカーで source を destination の隣に method で転送し、上書きせずに確定します。
- * stop を監視して bytes を加算し、中止・競合時は作成した実体だけの回収を試みます。
+ * stop を監視して bytes を加算し、中止・競合時は作成した実体だけの回収を試みます
  */
 //------------------------------------------------------------------------------
 fn copy_with(
@@ -193,11 +193,11 @@ fn copy_with(
 	bytes: &AtomicU64,
 	method: Method,
 ) -> io::Result<()> {
-	// 既に停止したジョブでは、共有への接続や作業ファイルの作成を開始しない。
+	// 既に停止したジョブでは、共有への接続や作業ファイルの作成を開始しない
 	if stop.load(Ordering::Relaxed) {
 		return Err(io::ErrorKind::Interrupted.into());
 	}
-	// 明白な自己コピーを転送前に拒否する。別名経由の競合も確定時に OS が拒否する。
+	// 明白な自己コピーを転送前に拒否する。別名経由の競合も確定時に OS が拒否する
 	if source == destination {
 		return Err(io::ErrorKind::AlreadyExists.into());
 	}
@@ -210,7 +210,7 @@ fn copy_with(
 /**
  * `source` を完成先 `destination` と同じ親の作業名 `work` に排他コピーします。
  * `stop` と `bytes` は同期呼び出し中だけ借用し、method で転送できた場合だけ作業ファイルを返します。
- * 作業名の競合時には既存の項目を保持し、進捗通知での中断時は OS が部分出力を削除します。
+ * 作業名の競合時には既存の項目を保持し、進捗通知での中断時は OS が部分出力を削除します
  */
 //------------------------------------------------------------------------------
 fn stage(
@@ -222,7 +222,7 @@ fn stage(
 	method: Method,
 ) -> io::Result<Staged> {
 	let mut target = wide_path(destination)?;
-	// FileRenameInfo の名前長に終端を含めない。
+	// FileRenameInfo の名前長に終端を含めない
 	target.pop();
 	let output = transfer(source, &work, stop, bytes, method)?;
 	Ok(Staged {
@@ -238,7 +238,7 @@ fn stage(
  * 呼び出し側は両親フォルダと入力を固定し、読取専用でない入力と新規の絶対パスを渡します。
  * 作成時と同一のファイルだけを読み戻し用に排他で開き、所有ハンドルを返します。
  * 成功後の本文照合、停止要求 stop の再確認、確定または作業ファイルの回収は呼び出し側が行います。
- * 中止や転送失敗時は既存の項目を維持し、所有を確認できない作業名を削除しません。
+ * 中止や転送失敗時は既存の項目を維持し、所有を確認できない作業名を削除しません
  */
 //------------------------------------------------------------------------------
 pub(in crate::win32) fn stage_sync(
@@ -246,28 +246,28 @@ pub(in crate::win32) fn stage_sync(
 	work: &Path,
 	stop: &AtomicBool,
 ) -> io::Result<File> {
-	// 他のワーカーによる停止要求も、共有への問い合わせ前に確認する。
+	// 他のワーカーによる停止要求も、共有への問い合わせ前に確認する
 	if stop.load(Ordering::Relaxed) {
 		return Err(io::ErrorKind::Interrupted.into());
 	}
-	// 同じパスが渡された場合はコピーを開始しない。
+	// 同じパスが渡された場合はコピーを開始しない
 	if source == work {
 		return Err(io::ErrorKind::AlreadyExists.into());
 	}
-	// 同期の進捗は検証と確定が済んだ件数で通知するため、転送量はこの一件だけで保持する。
+	// 同期の進捗は検証と確定が済んだ件数で通知するため、転送量はこの一件だけで保持する
 	let bytes = AtomicU64::new(0);
-	// 拡張転送を使える方向に限ってローカルの入力サイズとスパース属性を取得する。
+	// 拡張転送を使える方向に限ってローカルの入力サイズとスパース属性を取得する
 	let mut method = Method::Regular;
-	// ネットワーク上の入力の再照会を避ける。
+	// ネットワーク上の入力の再照会を避ける
 	if network(work) && !network(source) {
 		let meta = source.symlink_metadata()?;
-		// 通常コピーと同じ閾値で、大容量送信時の I/O サイズ指定と未割り当て領域の維持を使う。
+		// 通常コピーと同じ閾値で、大容量送信時の I/O サイズ指定と未割り当て領域の維持を使う
 		if meta.len() >= super::LARGE_FILE_BYTES {
 			let sparse = meta.file_attributes() & win::FILE_ATTRIBUTE_SPARSE_FILE != 0;
 			method = Method::Large { sparse };
 		}
 	}
-	// どちらの方式でも同期側の作業名へ直接転送し、作成した実体の所有権を引き継ぐ。
+	// どちらの方式でも同期側の作業名へ直接転送し、作成した実体の所有権を引き継ぐ
 	let output = transfer(source, work, stop, &bytes, method)?;
 	work::open_for_sync(output, work)
 }
@@ -276,7 +276,7 @@ pub(in crate::win32) fn stage_sync(
 /**
  * source を work に method で排他転送し、作成時のハンドルの複製を返します。
  * ワーカーから借りた stop と bytes を進捗通知で使用します。通知前の引数拒否に限り通常方式を選びます。
- * 作成時の実体を保持できないときは確定・回収のために名前を使わず、作業名を診断に残します。
+ * 作成時の実体を保持できないときは確定・回収のために名前を使わず、作業名を診断に残します
  */
 //------------------------------------------------------------------------------
 fn transfer(
@@ -289,17 +289,17 @@ fn transfer(
 	let from = wide_path(source)?;
 	let temporary = wide_path(work)?;
 	let progress = Progress::new(stop, bytes);
-	// 拡張引数が未対応のときだけ作業名の不在と停止要求を再確認する。
+	// 拡張引数が未対応のときだけ作業名の不在と停止要求を再確認する
 	let result = match method {
 		Method::Regular => regular_stage(&from, &temporary, &progress),
 		Method::Large { sparse } => match large_stage(&from, &temporary, &progress, sparse) {
 			Ok(true) => Ok(()),
 			Ok(false) => {
-				// 生成済みの項目や競合した名前を使って再実行しない。
+				// 生成済みの項目や競合した名前を使って再実行しない
 				if work.try_exists()? {
 					return Err(io::ErrorKind::AlreadyExists.into());
 				}
-				// 通常方式に移る直前にも中止できる。
+				// 通常方式に移る直前にも中止できる
 				if stop.load(Ordering::Relaxed) {
 					return Err(io::ErrorKind::Interrupted.into());
 				}
@@ -308,7 +308,7 @@ fn transfer(
 			Err(error) => Err(error),
 		},
 	};
-	// 複製失敗に伴う OS の取消結果では、原因となったエラーを優先する。
+	// 複製失敗に伴う OS の取消結果では、原因となったエラーを優先する
 	let error = match progress.output.into_inner() {
 		Some(Ok(output)) => return result.map(|()| output),
 		Some(Err(error)) => error,
@@ -329,16 +329,16 @@ fn transfer(
 //------------------------------------------------------------------------------
 /**
  * 終端付き UTF-16 の source から temporary に排他コピーし、progress に実体と転送量を記録します。
- * 中断時は OS に部分出力の削除を要求し、競合や転送失敗時は再実行しません。
+ * 中断時は OS に部分出力の削除を要求し、競合や転送失敗時は再実行しません
  */
 //------------------------------------------------------------------------------
 fn regular_stage(source: &[u16], temporary: &[u16], progress: &Progress<'_>) -> io::Result<()> {
-	// OS が各スライス内で確実に終端を検出できる場合だけ渡す。
+	// OS が各スライス内で確実に終端を検出できる場合だけ渡す
 	if source.last() != Some(&0) || temporary.last() != Some(&0) {
 		return Err(io::ErrorKind::InvalidInput.into());
 	}
-	// SMB の転送方式とバッファ管理は OS に任せる。排他作成に失敗した名前は削除しない。
-	// SAFETY: NUL 終端した両パスと進捗は同期 API の復帰まで有効。停止は通知経由だけで渡す。
+	// SMB の転送方式とバッファ管理は OS に任せる。排他作成に失敗した名前は削除しない
+	// SAFETY: NUL 終端した両パスと進捗は同期 API の復帰まで有効。停止は通知経由だけで渡す
 	let copied = unsafe {
 		CopyFileExW(
 			source.as_ptr(),
@@ -349,10 +349,10 @@ fn regular_stage(source: &[u16], temporary: &[u16], progress: &Progress<'_>) -> 
 			COPY_FILE_FAIL_IF_EXISTS,
 		)
 	};
-	// PROGRESS_CANCEL の場合は OS が作業ファイルを削除する。他の失敗を停止で隠さない。
+	// PROGRESS_CANCEL の場合は OS が作業ファイルを削除する。他の失敗を停止で隠さない
 	if copied == 0 {
 		let error = io::Error::last_os_error();
-		// 通信エラーと停止が重なっても、通知で中断した場合に限り取消として扱う。
+		// 通信エラーと停止が重なっても、通知で中断した場合に限り取消として扱う
 		if error.raw_os_error() == Some(ERROR_REQUEST_ABORTED as i32)
 			&& progress.stop.load(Ordering::Relaxed)
 		{
@@ -366,12 +366,12 @@ fn regular_stage(source: &[u16], temporary: &[u16], progress: &Progress<'_>) -> 
 //------------------------------------------------------------------------------
 /**
  * 同一共有を使う別の PC や別ジョブと重なりにくい作業名を返します。
- * 乱数生成失敗時にはファイルを作成せずに終了します。排他性は OS の新規作成で保証します。
+ * 乱数生成失敗時にはファイルを作成せずに終了します。排他性は OS の新規作成で保証します
  */
 //------------------------------------------------------------------------------
 pub(in crate::win32) fn work_name() -> io::Result<String> {
 	let mut id = [0; 16];
-	// SAFETY: システム乱数を選択し、指定バイト数を書き込める配列を呼び出し中だけ貸す。
+	// SAFETY: システム乱数を選択し、指定バイト数を書き込める配列を呼び出し中だけ貸す
 	let status = unsafe {
 		BCryptGenRandom(
 			null_mut(),
@@ -380,7 +380,7 @@ pub(in crate::win32) fn work_name() -> io::Result<String> {
 			BCRYPT_USE_SYSTEM_PREFERRED_RNG,
 		)
 	};
-	// 生成に失敗した場合は、固定した名前を代用しない。
+	// 生成に失敗した場合は、固定した名前を代用しない
 	if status < 0 {
 		return Err(io::Error::other(format!("BCryptGenRandom 0x{status:08X}")));
 	}
@@ -390,11 +390,11 @@ pub(in crate::win32) fn work_name() -> io::Result<String> {
 //------------------------------------------------------------------------------
 /**
  * 通常または拡張形式の絶対パス `path` を NUL 終端した UTF-16 へ変換します。
- * 長いドライブ・UNC パスには拡張形式を用い、相対パス、別ストリーム、埋め込み NUL は拒否します。
+ * 長いドライブ・UNC パスには拡張形式を用い、相対パス、別ストリーム、埋め込み NUL は拒否します
  */
 //------------------------------------------------------------------------------
 fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
-	// 名前の途中での切り詰めや、通常ファイル以外のストリームへの操作を防ぐ。
+	// 名前の途中での切り詰めや、通常ファイル以外のストリームへの操作を防ぐ
 	if !path.is_absolute()
 		|| path
 			.file_name()
@@ -404,11 +404,11 @@ fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
 		return Err(io::ErrorKind::InvalidInput.into());
 	}
 	let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-	// 作業名の方が完成名より長い場合も、個別に拡張形式へ切り替える。
+	// 作業名の方が完成名より長い場合も、個別に拡張形式へ切り替える
 	if name.len() <= MAX_PATH as usize {
 		return Ok(name);
 	}
-	// 拡張形式では OS が区切りや親参照を解釈しないため、通常の絶対パスだけ先に正規化する。
+	// 拡張形式では OS が区切りや親参照を解釈しないため、通常の絶対パスだけ先に正規化する
 	let (prefix, skip) = match path.components().next() {
 		Some(Component::Prefix(p)) => match p.kind() {
 			Prefix::Disk(_) => (r"\\?\", 0),
@@ -427,21 +427,21 @@ fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
 
 //------------------------------------------------------------------------------
 /**
- * Win32 の進捗通知から、同一ファイルの累計転送量の増加分だけをジョブへ加算します。
+ * Win32 の進捗通知から、同一ファイルの累計転送量の増加分だけをジョブへ加算します
  *
  * # Arguments
  *
  * `transferred` は全ストリームの累計（byte）、`context` はワーカーから借りた進捗です。
- * stream_number が 1 の開始時に destination を複製し、ハンドルの原本は OS に残します。
+ * stream_number が 1 の開始時に destination を複製し、ハンドルの原本は OS に残します
  *
  * # Returns
  *
- * 停止要求または複製失敗なら部分出力を削除する取消、それ以外は続行を返します。
+ * 停止要求または複製失敗なら部分出力を削除する取消、それ以外は続行を返します
  *
  * # Safety
  *
  * `context` は同期呼び出し中の初期化済み `Progress` を指す必要があります。
- * destination は通知中に OS が保持するハンドルです。失敗は進捗に記録し panic を境界に出しません。
+ * destination は通知中に OS が保持するハンドルです。失敗は進捗に記録し panic を境界に出しません
  */
 //------------------------------------------------------------------------------
 unsafe extern "system" fn report(
@@ -455,19 +455,19 @@ unsafe extern "system" fn report(
 	destination: HANDLE,
 	context: *const c_void,
 ) -> u32 {
-	// SAFETY: CopyFileExW は呼び出し中に限り、そのまま渡した進捗のアドレスを通知する。
+	// SAFETY: CopyFileExW は呼び出し中に限り、そのまま渡した進捗のアドレスを通知する
 	let progress = unsafe { &*context.cast::<Progress<'_>>() };
-	// 代替ストリームのハンドルを改名・回収に使わない。
+	// 代替ストリームのハンドルを改名・回収に使わない
 	if reason == win::CALLBACK_STREAM_SWITCH && stream_number == 1 {
-		// SAFETY: 最初のストリームの作成通知で OS が貸す宛先を通知中に複製する。
+		// SAFETY: 最初のストリームの作成通知で OS が貸す宛先を通知中に複製する
 		if !unsafe { retain_output(progress, destination) } {
 			return PROGRESS_CANCEL;
 		}
 	}
-	// 各値は単独で完結し、他のメモリを公開しないので Relaxed で読み書きする。
+	// 各値は単独で完結し、他のメモリを公開しないので Relaxed で読み書きする
 	let current = u64::try_from(transferred).unwrap_or_default();
 	progress.record(current);
-	// ごく小さいファイルでも最初の通知から中断できるようにする。
+	// ごく小さいファイルでも最初の通知から中断できるようにする
 	if progress.stop.load(Ordering::Relaxed) {
 		return PROGRESS_CANCEL;
 	}
@@ -477,15 +477,15 @@ unsafe extern "system" fn report(
 //------------------------------------------------------------------------------
 /**
  * 転送に成功した自分の作業ファイル `staged` を、置換を許可せず確定します。
- * `stop` による取消や改名失敗時は作成時のハンドルで回収し、後始末失敗時には作業名を返します。
+ * `stop` による取消や改名失敗時は作成時のハンドルで回収し、後始末失敗時には作業名を返します
  */
 //------------------------------------------------------------------------------
 fn commit(staged: Staged, stop: &AtomicBool) -> io::Result<()> {
-	// 最終通知以降の停止もここで扱い、改名成功後に届いた停止では完成品を取り消さない。
+	// 最終通知以降の停止もここで扱い、改名成功後に届いた停止では完成品を取り消さない
 	let error = if stop.load(Ordering::Relaxed) {
 		io::ErrorKind::Interrupted.into()
 	} else {
-		// 成功後は作業名を参照せず、完成したファイルのハンドルを閉じる。
+		// 成功後は作業名を参照せず、完成したファイルのハンドルを閉じる
 		match rename_handle(staged.output.as_handle(), &staged.target) {
 			Ok(()) => return Ok(()),
 			Err(error) => error,
@@ -498,7 +498,7 @@ fn commit(staged: Staged, stop: &AtomicBool) -> io::Result<()> {
 /**
  * ワーカーで大容量ファイルを共有へ送ります。source と destination は選択時の絶対パスです。
  * sparse は列挙時のスパース属性で、未割り当て領域の維持に使います。
- * stop を監視し bytes に転送量を加算します。既存名は置換せず、中止と競合時には確定しません。
+ * stop を監視し bytes に転送量を加算します。既存名は置換せず、中止と競合時には確定しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn copy_large(
@@ -511,11 +511,11 @@ pub(super) fn copy_large(
 	copy_with(source, destination, stop, bytes, Method::Large { sparse })
 }
 
-/// 拡張引数の拒否と転送開始後の失敗を区別します。
+/// 拡張引数の拒否と転送開始後の失敗を区別します
 struct LargeProgress<'a> {
-	/// 同期呼び出し元が保持する進捗です。
+	/// 同期呼び出し元が保持する進捗です
 	progress: &'a Progress<'a>,
-	/// OS が最初の通知を返したかどうかです。
+	/// OS が最初の通知を返したかどうかです
 	started: AtomicBool,
 }
 
@@ -523,7 +523,7 @@ struct LargeProgress<'a> {
 /**
  * 終端付きの元パスから作業名へ同期転送し、progress に累計転送量を通知します。
  * sparse が真なら未割り当て領域の維持を要求します。
- * 引数未対応時だけ偽を返し、転送開始後のエラーはそのまま返して再実行しません。
+ * 引数未対応時だけ偽を返し、転送開始後のエラーはそのまま返して再実行しません
  */
 //------------------------------------------------------------------------------
 fn large_stage(
@@ -532,7 +532,7 @@ fn large_stage(
 	progress: &Progress<'_>,
 	sparse: bool,
 ) -> io::Result<bool> {
-	// 終端のない配列を Win32 のパス引数に渡さない。
+	// 終端のない配列を Win32 のパス引数に渡さない
 	if source.last() != Some(&0) || temporary.last() != Some(&0) {
 		return Err(io::ErrorKind::InvalidInput.into());
 	}
@@ -543,7 +543,7 @@ fn large_stage(
 	let options = win::COPYFILE2_EXTENDED_PARAMETERS_V2 {
 		dwSize: size_of::<win::COPYFILE2_EXTENDED_PARAMETERS_V2>() as u32,
 		dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS
-			// スパースファイルを選んだ場合だけ未割り当て領域の維持を要求する。
+			// スパースファイルを選んだ場合だけ未割り当て領域の維持を要求する
 			| if sparse {
 				win::COPY_FILE_ENABLE_SPARSE_COPY
 			} else {
@@ -554,7 +554,7 @@ fn large_stage(
 		ioDesiredSize: 16 * 1024 * 1024,
 		..Default::default()
 	};
-	// SAFETY: V2 は dwSize で区別され、パス、進捗と構造体は同期処理終了まで生存する。
+	// SAFETY: V2 は dwSize で区別され、パス、進捗と構造体は同期処理終了まで生存する
 	let hr = unsafe {
 		win::CopyFile2(
 			source.as_ptr(),
@@ -562,19 +562,19 @@ fn large_stage(
 			(&raw const options).cast(),
 		)
 	};
-	// 作業名への同期転送に成功したときだけ確定処理へ進める。
+	// 作業名への同期転送に成功したときだけ確定処理へ進める
 	if hr >= 0 {
 		return Ok(true);
 	}
-	// 最初の通知を受けた後の失敗は引数の未対応と区別して再試行を防ぐ。
+	// 最初の通知を受けた後の失敗は引数の未対応と区別して再試行を防ぐ
 	if hr == windows_sys::Win32::Foundation::E_INVALIDARG && !state.started.load(Ordering::Relaxed)
 	{
 		return Ok(false);
 	}
-	// Win32 由来の HRESULT から元のエラー番号を取り出す。
+	// Win32 由来の HRESULT から元のエラー番号を取り出す
 	if hr as u32 & 0xffff0000 == 0x80070000 {
 		let code = hr & 0xffff;
-		// OS の取消結果と停止要求がそろった場合だけ利用者の中止として扱う。
+		// OS の取消結果と停止要求がそろった場合だけ利用者の中止として扱う
 		if matches!(
 			code as u32,
 			ERROR_REQUEST_ABORTED | windows_sys::Win32::Foundation::ERROR_CANCELLED
@@ -589,28 +589,28 @@ fn large_stage(
 
 //------------------------------------------------------------------------------
 /**
- * 最初のストリームで宛先を複製し、完了した区間だけを合計して停止要求や複製失敗を Windows に伝えます。
+ * 最初のストリームで宛先を複製し、完了した区間だけを合計して停止要求や複製失敗を Windows に伝えます
  *
  * # Safety
  *
- * message は CopyFile2 の有効な通知、context は呼出し元の LargeProgress を指す必要があります。
+ * message は CopyFile2 の有効な通知、context は呼出し元の LargeProgress を指す必要があります
  */
 //------------------------------------------------------------------------------
 unsafe extern "system" fn report_large(
 	message: *const win::COPYFILE2_MESSAGE,
 	context: *const c_void,
 ) -> win::COPYFILE2_MESSAGE_ACTION {
-	// SAFETY: 同期実行中の通知と開始時に渡した進捗だけを参照し、コールバック外へ持ち出さない。
+	// SAFETY: 同期実行中の通知と開始時に渡した進捗だけを参照し、コールバック外へ持ち出さない
 	let (notification, state) = unsafe { (&*message, &*context.cast::<LargeProgress<'_>>()) };
 	state.started.store(true, Ordering::Relaxed);
 	let progress = state.progress;
-	// 通知ごとに有効な共用体の部分だけを参照する。
+	// 通知ごとに有効な共用体の部分だけを参照する
 	match notification.Type {
 		win::COPYFILE2_CALLBACK_STREAM_STARTED => {
-			// SAFETY: ストリームの開始通知なので対応する共用体メンバーが有効。
+			// SAFETY: ストリームの開始通知なので対応する共用体メンバーが有効
 			let stream = unsafe { notification.Info.StreamStarted };
-			// 代替ストリームを除き、実体を保持できなければ直ちに中止する。
-			// SAFETY: 開始通知の宛先は OS が呼び出し中に保持する。
+			// 代替ストリームを除き、実体を保持できなければ直ちに中止する
+			// SAFETY: 開始通知の宛先は OS が呼び出し中に保持する
 			if stream.dwStreamNumber == 1
 				&& !unsafe { retain_output(progress, stream.hDestinationFile) }
 			{
@@ -618,12 +618,12 @@ unsafe extern "system" fn report_large(
 			}
 		}
 		win::COPYFILE2_CALLBACK_CHUNK_FINISHED => {
-			// SAFETY: 通知種別が完了した区間なので対応する共用体メンバーが有効。
+			// SAFETY: 通知種別が完了した区間なので対応する共用体メンバーが有効
 			progress.record(unsafe { notification.Info.ChunkFinished.uliTotalBytesTransferred });
 		}
 		_ => {}
 	}
-	// 次の区間へ進む前に停止要求をコピー処理に返す。
+	// 次の区間へ進む前に停止要求をコピー処理に返す
 	if progress.stop.load(Ordering::Relaxed) {
 		win::COPYFILE2_PROGRESS_CANCEL
 	} else {

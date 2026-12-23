@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: grid.rs
- * - 概要: 行番号とルーラーを備えたテキスト表示面を描画します。
- * - バージョン: 01.09.01
+ * - 概要: 行番号とルーラーを備えたテキスト表示面を描画します
+ * - バージョン: 01.09.02
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -43,71 +43,71 @@ use windows_sys::Win32::{
 	},
 };
 
-/// スクロール通知を所有ループへ配送します。
+/// スクロール通知を所有ループへ配送します
 pub(super) const SCROLL: u32 = wm::WM_APP + 92;
-/// IME 確定文字を含む UTF-16 入力です。
+/// IME 確定文字を含む UTF-16 入力です
 pub(super) const CHARACTER: u32 = wm::WM_APP + 93;
-/// フォーカス変更通知です。
+/// フォーカス変更通知です
 pub(super) const FOCUS: u32 = wm::WM_APP + 94;
-/// 検索画面の色指定と本文の強調に共通の色数です。
+/// 検索画面の色指定と本文の強調に共通の色数です
 pub(super) const MARK_COUNT: usize = 5;
 
-/// 一回の描画に使う COLORREF 値です。表示データと分け、テーマ変更直後の再描画で切り替えます。
+/// 一回の描画に使う COLORREF 値です。表示データと分け、テーマ変更直後の再描画で切り替えます
 pub(super) struct Palette {
-	/// 本文と検索候補の文字色です。
+	/// 本文と検索候補の文字色です
 	pub(super) text: u32,
-	/// 黄、緑、青、桃、橙の順に検索候補と本文で共有する背景色です。
+	/// 黄、緑、青、桃、橙の順に検索候補と本文で共有する背景色です
 	pub(super) marks: [u32; MARK_COUNT],
-	/// 本文と行末より後ろの余白です。
+	/// 本文と行末より後ろの余白です
 	background: u32,
-	/// 行番号欄の背景です。
+	/// 行番号欄の背景です
 	gutter: u32,
-	/// 行番号欄の現在行です。
+	/// 行番号欄の現在行です
 	current_number: u32,
-	/// 行番号の文字色です。
+	/// 行番号の文字色です
 	number: u32,
-	/// ルーラーの背景です。
+	/// ルーラーの背景です
 	ruler: u32,
-	/// ルーラーの文字色です。
+	/// ルーラーの文字色です
 	column: u32,
-	/// ルーラーの短い目盛りです。
+	/// ルーラーの短い目盛りです
 	tick: u32,
-	/// 操作中の行の背景です。
+	/// 操作中の行の背景です
 	current: u32,
-	/// 比較で異なる行の左右の背景です。
+	/// 比較で異なる行の左右の背景です
 	difference: [u32; 2],
-	/// 現在行にも残す左右の差分表示です。
+	/// 現在行にも残す左右の差分表示です
 	stripe: [u32; 2],
-	/// 太字の予約語です。
+	/// 太字の予約語です
 	keyword: u32,
-	/// 通常コメントとドキュメントコメントです。
+	/// 通常コメントとドキュメントコメントです
 	comment: u32,
-	/// XML のタグ名と属性名です。
+	/// XML のタグ名と属性名です
 	xml_name: u32,
-	/// XML の山括弧や等号です。
+	/// XML の山括弧や等号です
 	xml_delimiter: u32,
-	/// 文字列と XML の属性値です。
+	/// 文字列と XML の属性値です
 	literal: u32,
-	/// 文字と行末以降の空欄に共通の選択色です。
+	/// 文字と行末以降の空欄に共通の選択色です
 	selection: u32,
-	/// 対応する括弧を示す背景色です。
+	/// 対応する括弧を示す背景色です
 	pair: u32,
-	/// 検索結果と選択が重なった箇所を示す下線です。
+	/// 検索結果と選択が重なった箇所を示す下線です
 	underline: u32,
-	/// 通常の空白記号です。
+	/// 通常の空白記号です
 	space: u32,
-	/// 選択中の空白記号です。
+	/// 選択中の空白記号です
 	selected_space: u32,
-	/// 本文とルーラーに重ねるカーソルです。
+	/// 本文とルーラーに重ねるカーソルです
 	caret: u32,
 }
 
 impl Palette {
 	//------------------------------------------------------------------------------
-	/** dark の示す配色を取得します。検索の色番号や構文の分類は変更しません。 */
+	/** dark の示す配色を取得します。検索の色番号や構文の分類は変更しません */
 	//------------------------------------------------------------------------------
 	pub(super) fn new(dark: bool) -> Self {
-		// 標準の配色を維持し、暗い背景では文字と重なっても読める明度に変える。
+		// 標準の配色を維持し、暗い背景では文字と重なっても読める明度に変える
 		if dark {
 			Self {
 				text: theme::TEXT,
@@ -167,33 +167,33 @@ impl Palette {
 //------------------------------------------------------------------------------
 /**
  * 文字枠の左上を原点として、小さな目印の矩形を順に渡します。
- * タブは山形、半角空白は下端の浅い U 字、全角空白は中央の点線の四角で示します。
+ * タブは山形、半角空白は下端の浅い U 字、全角空白は中央の点線の四角で示します
  */
 //------------------------------------------------------------------------------
 fn space_mark(ch: char, dx: i32, dy: i32, mut bar: impl FnMut(i32, i32, i32, i32)) {
 	let unit = (dx / 6).clamp(1, 3);
 	match ch {
 		'\t' => {
-			// 上下と中央の三点でタブの進行方向を示す小さな山形を作る。
+			// 上下と中央の三点でタブの進行方向を示す小さな山形を作る
 			for y in -1i32..=1 {
 				bar((2 - y.abs()) * unit, dy / 2 + y * unit, unit, unit);
 			}
 		}
 		'　' => {
-			// 全角の中央に一辺を半角幅程度にした中空の点線を置く。四隅は一度だけ描く。
+			// 全角の中央に一辺を半角幅程度にした中空の点線を置く。四隅は一度だけ描く
 			let radius = ((dx + unit) / (2 * unit)).max(1);
 			let edge = radius * unit;
 			let center_x = (2 * dx - unit) / 2;
 			let center_y = (dy - unit) / 2;
-			// 四角の一辺の両端を含め、点を置く位置を中心からの距離で決める。
+			// 四角の一辺の両端を含め、点を置く位置を中心からの距離で決める
 			for n in -radius..=radius {
 				let offset = n * unit;
-				// 角を起点に一つおきに描き、全角空白を中空の点線で表す。
+				// 角を起点に一つおきに描き、全角空白を中空の点線で表す
 				if (n + radius) % 2 == 0 {
-					// 向かい合う辺に同じ間隔で点を並べる。
+					// 向かい合う辺に同じ間隔で点を並べる
 					for sign in [-1, 1] {
 						bar(center_x + offset, center_y + sign * edge, unit, unit);
-						// 四隅は上下の辺で描くため、左右の辺では重ねない。
+						// 四隅は上下の辺で描くため、左右の辺では重ねない
 						if n.abs() != radius {
 							bar(center_x + sign * edge, center_y + offset, unit, unit);
 						}
@@ -203,7 +203,7 @@ fn space_mark(ch: char, dx: i32, dy: i32, mut bar: impl FnMut(i32, i32, i32, i32
 		}
 		' ' => {
 			let width = dx;
-			// 狭い書体でも右端を空け、続く半角空白と線がつながらないようにする。
+			// 狭い書体でも右端を空け、続く半角空白と線がつながらないようにする
 			let inset = (width / 4).min((width - 4).max(0));
 			let right = (width - (width / 4).max(1)).max(unit);
 			let bottom = dy - 2 * unit;
@@ -216,77 +216,77 @@ fn space_mark(ch: char, dx: i32, dy: i32, mut bar: impl FnMut(i32, i32, i32, i32
 	}
 }
 
-/// 編集位置と同じ固定格子上に描画します。
+/// 編集位置と同じ固定格子上に描画します
 #[derive(Clone)]
 struct Image {
-	/// 本文と同じ寸法で描く予約語用の太字です。
+	/// 本文と同じ寸法で描く予約語用の太字です
 	bold: Option<Rc<font::Bold>>,
-	/// 表示内容の不変スナップショットです。
+	/// 表示内容の不変スナップショットです
 	view: Rc<View>,
-	/// 左右どちらかの番号です。
+	/// 左右どちらかの番号です
 	side: usize,
-	/// 行高と半角幅です。
+	/// 行高と半角幅です
 	unit: (i32, i32),
-	/// 行番号欄の幅です。
+	/// 行番号欄の幅です
 	margin: i32,
-	/// 不可視文字の表示設定です。
+	/// 不可視文字の表示設定です
 	spaces: bool,
-	/// 縦横の表示可能数です。
+	/// 縦横の表示可能数です
 	size: Point,
-	/// 縦横スクロールの最終位置です。
+	/// 縦横スクロールの最終位置です
 	last: Point,
 }
 
-/// 捕捉中のつまみの軸と、押した位置に対応する移動範囲です。
+/// 捕捉中のつまみの軸と、押した位置に対応する移動範囲です
 #[derive(Clone, Copy)]
 struct Thumb {
-	/// 操作を始めた編集欄です。
+	/// 操作を始めた編集欄です
 	window: HWND,
-	/// 縦バーの場合は真です。
+	/// 縦バーの場合は真です
 	vertical: bool,
-	/// つまみを先頭に置いたときのポインターのクライアント座標です。
+	/// つまみを先頭に置いたときのポインターのクライアント座標です
 	origin: i32,
-	/// 矢印とつまみを除いた移動可能なピクセル数です。
+	/// 矢印とつまみを除いた移動可能なピクセル数です
 	travel: i32,
-	/// 押下時の最終行または最終桁の位置です。
+	/// 押下時の最終行または最終桁の位置です
 	limit: usize,
-	/// 押しただけでは丸め誤差で移動しないように直前の位置を保持します。
+	/// 押しただけでは丸め誤差で移動しないように直前の位置を保持します
 	previous: i32,
 }
 
 thread_local! {
-	/// マウスを捕捉する編集欄は UI スレッドで一つだけです。
+	/// マウスを捕捉する編集欄は UI スレッドで一つだけです
 	static THUMB: Cell<Option<Thumb>> = const { Cell::new(None) };
-	/// 標準追跡ループで発生した矢印とページ送りを対象の軸ごとに集約します。
+	/// 標準追跡ループで発生した矢印とページ送りを対象の軸ごとに集約します
 	static TRACK: Cell<Option<(HWND, bool, usize)>> = const { Cell::new(None) };
-	/// UI スレッド上の各コントロールが描画するスナップショットです。
+	/// UI スレッド上の各コントロールが描画するスナップショットです
 	static IMAGES:RefCell<Vec<(HWND,Image)>>=const{RefCell::new(Vec::new())};
 }
 
 //------------------------------------------------------------------------------
-/** 符号付きのクライアント座標または画面座標から指定軸の値を取り出します。 */
+/** 符号付きのクライアント座標または画面座標から指定軸の値を取り出します */
 //------------------------------------------------------------------------------
 fn axis(lp: isize, vertical: bool) -> i32 {
-	// 縦方向は上位ワードを使い、負の座標も符号付きで復元する。
+	// 縦方向は上位ワードを使い、負の座標も符号付きで復元する
 	(if vertical { lp >> 16 } else { lp }) as i16 as i32
 }
 
 //------------------------------------------------------------------------------
-/** バーの移動距離を文書内の位置へ変換します。範囲外は両端に固定します。 */
+/** バーの移動距離を文書内の位置へ変換します。範囲外は両端に固定します */
 //------------------------------------------------------------------------------
 fn thumb_position(pixel: i32, travel: i32, limit: usize) -> usize {
 	(pixel.clamp(0, travel) as u128 * limit as u128 / travel as u128) as usize
 }
 
 //------------------------------------------------------------------------------
-/** 画面座標がつまみ上なら同じ子で捕捉し、寸法取得や捕捉に失敗したら標準操作に委ねます。 */
+/** 画面座標がつまみ上なら同じ子で捕捉し、寸法取得や捕捉に失敗したら標準操作に委ねます */
 //------------------------------------------------------------------------------
 fn begin_thumb(window: HWND, vertical: bool, lp: isize, limit: usize) -> bool {
 	let mut bar = wm::SCROLLBARINFO {
 		cbSize: size_of::<wm::SCROLLBARINFO>() as u32,
 		..Default::default()
 	};
-	// 押した側のバーからつまみの寸法を得る。
+	// 押した側のバーからつまみの寸法を得る
 	let id = if vertical {
 		wm::OBJID_VSCROLL
 	} else {
@@ -296,9 +296,9 @@ fn begin_thumb(window: HWND, vertical: bool, lp: isize, limit: usize) -> bool {
 		x: axis(lp, false),
 		y: axis(lp, true),
 	};
-	// SAFETY: 所有スレッド上の編集欄を指定し、同期呼び出しに有効な出力先を渡します。
+	// SAFETY: 所有スレッド上の編集欄を指定し、同期呼び出しに有効な出力先を渡します
 	unsafe {
-		// 移動範囲や押下位置を確定できないときは標準の操作に任せる。
+		// 移動範囲や押下位置を確定できないときは標準の操作に任せる
 		if limit == 0
 			|| wm::GetScrollBarInfo(window, id, &mut bar) == 0
 			|| g::ScreenToClient(window, &mut point) == 0
@@ -306,21 +306,21 @@ fn begin_thumb(window: HWND, vertical: bool, lp: isize, limit: usize) -> bool {
 			return false;
 		}
 		let rect = bar.rcScrollBar;
-		// 対象の軸でバーの両端と押下位置をそろえて移動量を測る。
+		// 対象の軸でバーの両端と押下位置をそろえて移動量を測る
 		let (start, end, previous) = if vertical {
 			(rect.top, rect.bottom, point.y)
 		} else {
 			(rect.left, rect.right, point.x)
 		};
 		let travel = end - start - 2 * bar.dxyLineButton - (bar.xyThumbBottom - bar.xyThumbTop);
-		// つまみ以外の押下や移動余地のない場合にドラッグを始めない。
+		// つまみ以外の押下や移動余地のない場合にドラッグを始めない
 		if travel <= 0
 			|| !(bar.xyThumbTop..bar.xyThumbBottom).contains(&(axis(lp, vertical) - start))
 		{
 			return false;
 		}
 		kb::SetCapture(window);
-		// 移動と解放を追跡できることを確認してから開始位置を記録する。
+		// 移動と解放を追跡できることを確認してから開始位置を記録する
 		if kb::GetCapture() != window {
 			return false;
 		}
@@ -337,40 +337,40 @@ fn begin_thumb(window: HWND, vertical: bool, lp: isize, limit: usize) -> bool {
 }
 
 //------------------------------------------------------------------------------
-/** 本文の選択ドラッグよりスクロール操作を優先するため、捕捉元を確認します。 */
+/** 本文の選択ドラッグよりスクロール操作を優先するため、捕捉元を確認します */
 //------------------------------------------------------------------------------
 pub(super) fn tracking(window: HWND) -> bool {
 	THUMB.get().is_some_and(|thumb| thumb.window == window)
 }
 
 //------------------------------------------------------------------------------
-/** 現在の描画情報を借用を残さず取得します。 */
+/** 現在の描画情報を借用を残さず取得します */
 //------------------------------------------------------------------------------
 fn image(h: HWND) -> Option<Image> {
 	IMAGES.with_borrow(|v| v.iter().find(|p| p.0 == h).map(|p| p.1.clone()))
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドの子に描画とスクロール処理を関連付けます。 */
+/** UI スレッドの子に描画とスクロール処理を関連付けます */
 //------------------------------------------------------------------------------
 pub(super) fn init(h: HWND) -> io::Result<()> {
-	// SAFETY: 生存している自画面の子だけに静的な手続きを登録する。
+	// SAFETY: 生存している自画面の子だけに静的な手続きを登録する
 	frame::check(unsafe { Shell::SetWindowSubclass(h, Some(proc), 1, 0) })
 }
 
 //------------------------------------------------------------------------------
-/** UI 所有の h の本文書体で本文の表示行数と行番号を含む全桁数を返します。計測失敗時は文字高 px を使います。 */
+/** UI 所有の h の本文書体で本文の表示行数と行番号を含む全桁数を返します。計測失敗時は文字高 px を使います */
 //------------------------------------------------------------------------------
 pub(super) fn dimensions(h: HWND, px: i32) -> Point {
 	visible(h, units(h, px))
 }
 
 //------------------------------------------------------------------------------
-/** h の表示領域から格子の行高 dy と桁幅 dx でルーラーを除く行数と行番号を含む全桁数を求めます。 */
+/** h の表示領域から格子の行高 dy と桁幅 dx でルーラーを除く行数と行番号を含む全桁数を求めます */
 //------------------------------------------------------------------------------
 fn visible(h: HWND, (dy, dx): (i32, i32)) -> Point {
 	let mut r = RECT::default();
-	// SAFETY: 子の寸法を同期取得し、失敗時は最小の表示領域にする。
+	// SAFETY: 子の寸法を同期取得し、失敗時は最小の表示領域にする
 	unsafe {
 		wm::GetClientRect(h, &mut r);
 	}
@@ -381,10 +381,10 @@ fn visible(h: HWND, (dy, dx): (i32, i32)) -> Point {
 }
 
 //------------------------------------------------------------------------------
-/** 子 h が借用するフォントの行高と半角幅を実測し、失敗時は文字高 px から正の寸法を返します。 */
+/** 子 h が借用するフォントの行高と半角幅を実測し、失敗時は文字高 px から正の寸法を返します */
 //------------------------------------------------------------------------------
 fn units(h: HWND, px: i32) -> (i32, i32) {
-	// SAFETY: 本文の所有スレッド内でのみ参照し、書体を切り替える前に計測を終える。
+	// SAFETY: 本文の所有スレッド内でのみ参照し、書体を切り替える前に計測を終える
 	let handle = unsafe { wm::SendMessageW(h, wm::WM_GETFONT, 0, 0) } as g::HFONT;
 	font::metrics(handle).unwrap_or((px.max(1), (px / 2 + 1).max(1)))
 }
@@ -392,7 +392,7 @@ fn units(h: HWND, px: i32) -> (i32, i32) {
 //------------------------------------------------------------------------------
 /**
  * 有限の選択範囲 selection から行末 end 以降で表示中の部分を切り出します。
- * left は先頭表示桁、columns は表示桁数です。表示範囲外や改行を含む通常選択は None を返します。
+ * left は先頭表示桁、columns は表示桁数です。表示範囲外や改行を含む通常選択は None を返します
  */
 //------------------------------------------------------------------------------
 fn selected_tail(
@@ -408,7 +408,7 @@ fn selected_tail(
 }
 
 //------------------------------------------------------------------------------
-/** ポインター座標を文書位置に変換します。cell が真ならクリックした文字、それ以外は最寄りの境界を返します。 */
+/** ポインター座標を文書位置に変換します。cell が真ならクリックした文字、それ以外は最寄りの境界を返します */
 //------------------------------------------------------------------------------
 pub(super) fn point(h: HWND, lp: isize, cell: bool) -> Option<Point> {
 	let p = image(h)?;
@@ -417,7 +417,7 @@ pub(super) fn point(h: HWND, lp: isize, cell: bool) -> Option<Point> {
 	let (dy, dx) = p.unit;
 	Some((
 		p.view.origin.0 + (y / dy - 1).max(0) as usize,
-		// 単語の選択には押した文字の桁、挿入位置には近い文字境界を使う。
+		// 単語の選択には押した文字の桁、挿入位置には近い文字境界を使う
 		p.view.origin.1 + ((x - p.margin + if cell { 0 } else { dx / 2 }) / dx).max(0) as usize,
 	))
 }
@@ -425,7 +425,7 @@ pub(super) fn point(h: HWND, lp: isize, cell: bool) -> Option<Point> {
 //------------------------------------------------------------------------------
 /**
  * UI 所有の h で view の side 側を表示し、両軸のスクロール範囲を更新します。
- * px は計測失敗時の文字高、spaces は空白類の可視化指定です。画像は表示更新まで保持します。
+ * px は計測失敗時の文字高、spaces は空白類の可視化指定です。画像は表示更新まで保持します
  */
 //------------------------------------------------------------------------------
 pub(super) fn show(
@@ -467,7 +467,7 @@ pub(super) fn show(
 		v.retain(|p| p.0 != h);
 		v.push((h, im.clone()));
 	});
-	// 表示位置と一画面分の範囲を縦横それぞれのバーに反映する。
+	// 表示位置と一画面分の範囲を縦横それぞれのバーに反映する
 	for (bar, max, pos, page) in [
 		(wm::SB_VERT, last.0, origin.0, size.0),
 		(wm::SB_HORZ, last.1, origin.1, size.1),
@@ -481,12 +481,12 @@ pub(super) fn show(
 			nPos: (pos as u128 * scale as u128 / max.max(1) as u128) as i32,
 			..Default::default()
 		};
-		// SAFETY: 子の所有スレッドが初期化済みの情報を同期送信する。
+		// SAFETY: 子の所有スレッドが初期化済みの情報を同期送信する
 		unsafe {
 			cc::SetScrollInfo(h, bar, &info, 1);
 		}
 	}
-	// SAFETY: 所有中の編集欄だけを更新する。
+	// SAFETY: 所有中の編集欄だけを更新する
 	unsafe {
 		g::InvalidateRect(h, null(), 0);
 	}
@@ -495,22 +495,22 @@ pub(super) fn show(
 
 impl Image {
 	//------------------------------------------------------------------------------
-	/** IME の変換中表示をカーソル付近に配置し、取得したコンテキストを返します。 */
+	/** IME の変換中表示をカーソル付近に配置し、取得したコンテキストを返します */
 	//------------------------------------------------------------------------------
 	fn ime(&self, h: HWND) {
-		// 文書の準備前は変換位置を決められないため変更しない。
+		// 文書の準備前は変換位置を決められないため変更しない
 		let Some(page) = self.view.pages.get(self.side) else {
 			return;
 		};
 		let (dy, dx) = self.unit;
-		// SAFETY: フォーカスのある子で取得した入力コンテキストを同じ子へ返す。
+		// SAFETY: フォーカスのある子で取得した入力コンテキストを同じ子へ返す
 		unsafe {
-			// 比較の反対側の表示更新で入力中の変換位置を動かさない。
+			// 比較の反対側の表示更新で入力中の変換位置を動かさない
 			if kb::GetFocus() != h {
 				return;
 			}
 			let ctx = Ime::ImmGetContext(h);
-			// コンテキストを取得できた場合だけ変換位置を指定して借用を終える。
+			// コンテキストを取得できた場合だけ変換位置を指定して借用を終える
 			if !ctx.is_null() {
 				let form = Ime::COMPOSITIONFORM {
 					dwStyle: Ime::CFS_POINT,
@@ -537,7 +537,7 @@ impl Image {
 		}
 	}
 	//------------------------------------------------------------------------------
-	/** 借用した dc の領域 r に現在の配色で本文、行番号、行末以降を含む選択、検索色、ルーラーを描画します。 */
+	/** 借用した dc の領域 r に現在の配色で本文、行番号、行末以降を含む選択、検索色、ルーラーを描画します */
 	//------------------------------------------------------------------------------
 	fn draw(&self, dc: g::HDC, r: RECT) {
 		let (dy, dx) = self.unit;
@@ -551,7 +551,7 @@ impl Image {
 				bottom: y + height,
 			};
 			let s: Vec<_> = text.encode_utf16().collect();
-			// SAFETY: 描画中の DC に、同期呼び出し中だけ有効な文字列と矩形を渡す。
+			// SAFETY: 描画中の DC に、同期呼び出し中だけ有効な文字列と矩形を渡す
 			unsafe {
 				g::SetBkColor(dc, bg);
 				g::SetTextColor(dc, fg);
@@ -571,16 +571,16 @@ impl Image {
 		let palette = Palette::new(dark);
 		paint(0, 0, r.right, r.bottom, palette.background, 0, "");
 		paint(0, 0, left, r.bottom, palette.gutter, 0, "");
-		// 比較の片側が未読込でも本文と行番号の背景は描く。
+		// 比較の片側が未読込でも本文と行番号の背景は描く
 		let Some(page) = self.view.pages.get(self.side) else {
 			return;
 		};
 		paint(0, 0, r.right, dy, palette.ruler, palette.column, " Ln");
-		// 可視範囲にある桁だけを現在の横スクロール位置に合わせる。
+		// 可視範囲にある桁だけを現在の横スクロール位置に合わせる
 		for i in 0..=self.size.1 {
 			let col = i + origin.1;
 			let x = left + i as i32 * dx;
-			// 十桁ごとの数字と中間の短い目盛りを区別する。
+			// 十桁ごとの数字と中間の短い目盛りを区別する
 			if col.is_multiple_of(10) {
 				paint(
 					x,
@@ -591,20 +591,20 @@ impl Image {
 					palette.column,
 					&col.to_string(),
 				);
-			// 十桁ごとの数字の中間に短い目盛りを入れる。
+			// 十桁ごとの数字の中間に短い目盛りを入れる
 			} else if col.is_multiple_of(5) {
 				paint(x, dy - 5, 1, 5, palette.tick, 0, "");
 			}
 		}
-		// 表示対象行の先頭から本文、選択、カーソルの順に描画する。
+		// 表示対象行の先頭から本文、選択、カーソルの順に描画する
 		for (j, line) in page.lines.iter().enumerate() {
 			let row = origin.0 + j;
 			let y = (j + 1) as i32 * dy;
 			let active = row == page.pos.0 && self.view.active == self.side;
-			// 操作中の行では背景に現在行を優先し、差分は左端にも示す。
+			// 操作中の行では背景に現在行を優先し、差分は左端にも示す
 			let bg = if active {
 				palette.current
-			// 現在行以外の相違行には比較する側に応じた背景色を使う。
+			// 現在行以外の相違行には比較する側に応じた背景色を使う
 			} else if line.changed {
 				palette.difference[self.side]
 			} else {
@@ -613,7 +613,7 @@ impl Image {
 			paint(left, y, r.right - left, dy, bg, palette.text, "");
 			let label = (row + 1).to_string();
 			let label_x = (left - dx * (label.len() as i32 + 1)).max(0);
-			// 現在行は行番号欄でも判別できるようにする。
+			// 現在行は行番号欄でも判別できるようにする
 			let number_bg = if active {
 				palette.current_number
 			} else {
@@ -628,23 +628,23 @@ impl Image {
 				palette.number,
 				&label,
 			);
-			// 行全体が選択されていても左右の差分を見失わないようにする。
+			// 行全体が選択されていても左右の差分を見失わないようにする
 			if line.changed {
 				paint(left - 4, y, 3, dy, palette.stripe[self.side], 0, "");
 			}
 			let mut col = 0;
 			let mut mark = (0, 0);
 			let mut spans = line.syntax.iter().peekable();
-			// 表示端までの文字だけを処理し、元の UTF-8 位置で強調と構文の範囲をたどる。
+			// 表示端までの文字だけを処理し、元の UTF-8 位置で強調と構文の範囲をたどる
 			for (i, ch) in line.text.char_indices() {
-				// 右側にはみ出した後の文字は描かない。
+				// 右側にはみ出した後の文字は描かない
 				if col > origin.1 + self.size.1 {
 					break;
 				}
 				let end = next(col, ch, self.view.tab);
-				// 横スクロールの左端に一部でも残る文字を描く。
+				// 横スクロールの左端に一部でも残る文字を描く
 				if end > origin.1 {
-					// 直前の強調語が終わったら、最後に登録した語から順に照合する。
+					// 直前の強調語が終わったら、最後に登録した語から順に照合する
 					if i >= mark.0
 						&& let Some((s, color)) = self
 							.view
@@ -655,7 +655,7 @@ impl Image {
 					{
 						mark = (i + s.len(), palette.marks[*color]);
 					}
-					// 現在位置より手前で終了した構文の色指定を取り除く。
+					// 現在位置より手前で終了した構文の色指定を取り除く
 					while spans.peek().is_some_and(|(span, _)| span.end <= i) {
 						spans.next();
 					}
@@ -663,7 +663,7 @@ impl Image {
 						.peek()
 						.filter(|(span, _)| span.start <= i)
 						.map(|(_, tone)| *tone);
-					// コメントは種類によらず緑にそろえ、文字列は赤で表示する。
+					// コメントは種類によらず緑にそろえ、文字列は赤で表示する
 					let ink = match tone {
 						Some(Tone::Keyword) => palette.keyword,
 						Some(Tone::Comment | Tone::Documentation) => palette.comment,
@@ -674,7 +674,7 @@ impl Image {
 					};
 					let mut buf = [0; 4];
 					let blank = matches!(ch, '\t' | ' ' | '　');
-					// 空白の実体は描かず、可視化が有効なときだけ下で記号を重ねる。
+					// 空白の実体は描かず、可視化が有効なときだけ下で記号を重ねる
 					let text = if blank {
 						""
 					} else {
@@ -682,34 +682,34 @@ impl Image {
 					};
 					let mut color = ink;
 					let selected = line.selection.as_ref().is_some_and(|r| r.contains(&col));
-					// 検索結果は候補と同じ配色で残し、選択の重なりは下線で示す。
+					// 検索結果は候補と同じ配色で残し、選択の重なりは下線で示す
 					let paired = self.side == self.view.active
 						&& self
 							.view
 							.pair
 							.is_some_and(|(a, b)| a == (row, col) || b == (row, col));
-					// 選択や検索語と重ならない括弧は背景色で対応関係を示す。
+					// 選択や検索語と重ならない括弧は背景色で対応関係を示す
 					let shade = if paired && !selected && i >= mark.0 {
 						color = palette.text;
 						palette.pair
-					// 検索語と重ならない選択部分では文字色も背景に合わせて切り替える。
+					// 検索語と重ならない選択部分では文字色も背景に合わせて切り替える
 					} else if selected && i >= mark.0 {
 						color = 0xffffff;
 						palette.selection
-					// 検索語の範囲では構文色より登録した強調色を優先する。
+					// 検索語の範囲では構文色より登録した強調色を優先する
 					} else if i < mark.0 {
 						color = palette.text;
 						mark.1
 					} else {
 						bg
 					};
-					// 格子幅とルーラーは本文の測定値を使い、太字で桁をずらさない。
+					// 格子幅とルーラーは本文の測定値を使い、太字で桁をずらさない
 					let previous = self
 						.bold
 						.as_ref()
 						.filter(|_| tone == Some(Tone::Keyword))
 						.map(|bold| {
-							// SAFETY: 保存済みの DC と描画中の Rc が保持する書体だけを使う。
+							// SAFETY: 保存済みの DC と描画中の Rc が保持する書体だけを使う
 							unsafe { g::SelectObject(dc, bold.handle) }
 						});
 					let start = col.max(origin.1);
@@ -722,9 +722,9 @@ impl Image {
 						color,
 						text,
 					);
-					// 可視化が有効な空白だけに小さな記号を重ねる。
+					// 可視化が有効な空白だけに小さな記号を重ねる
 					if blank && self.spaces && col >= origin.1 {
-						// 暗い塗りの上では空白記号も明るくして本文との区別を保つ。
+						// 暗い塗りの上では空白記号も明るくして本文との区別を保つ
 						let mark_color = if shade == palette.selection || (i < mark.0 && dark) {
 							palette.selected_space
 						} else {
@@ -735,18 +735,18 @@ impl Image {
 							paint(x + off, y + v, w, h, mark_color, 0, "");
 						});
 					}
-					// 太字の設定が成功したときだけ次の文字の前に元の書体へ戻す。
+					// 太字の設定が成功したときだけ次の文字の前に元の書体へ戻す
 					if let Some(handle) = previous
 						&& !handle.is_null()
 					{
-						// SAFETY: 同一 DC が返した元の書体を次の文字の前に戻す。
+						// SAFETY: 同一 DC が返した元の書体を次の文字の前に戻す
 						unsafe {
 							g::SelectObject(dc, handle);
 						}
 					}
-					// 検索語と重なる部分の選択も明示する。
+					// 検索語と重なる部分の選択も明示する
 					if paired && (selected || i < mark.0) {
-						// 検索や選択の背景を残し、下線で括弧の対を示す。
+						// 検索や選択の背景を残し、下線で括弧の対を示す
 						paint(
 							left + (start - origin.1) as i32 * dx,
 							y + dy - 2,
@@ -756,7 +756,7 @@ impl Image {
 							0,
 							"",
 						);
-					// 検索語の背景を残したまま、選択も分かるよう下線を加える。
+					// 検索語の背景を残したまま、選択も分かるよう下線を加える
 					} else if selected && i < mark.0 {
 						paint(
 							left + (start - origin.1) as i32 * dx,
@@ -771,7 +771,7 @@ impl Image {
 				}
 				col = end;
 			}
-			// 短い行や空行も矩形の右端まで塗り、右端に一部だけ見える桁は描画先で切り取る。
+			// 短い行や空行も矩形の右端まで塗り、右端に一部だけ見える桁は描画先で切り取る
 			if let Some(tail) =
 				selected_tail(line.selection.as_ref(), col, origin.1, self.size.1 + 1)
 			{
@@ -785,7 +785,7 @@ impl Image {
 					"",
 				);
 			}
-			// 行末の選択色に隠れないようカーソルは最後に描く。
+			// 行末の選択色に隠れないようカーソルは最後に描く
 			if active && page.pos.1 >= origin.1 && page.pos.1 - origin.1 <= self.size.1 {
 				let x = left + (page.pos.1 - origin.1) as i32 * dx;
 				paint(x, y, 2, dy, palette.caret, 0, "");
@@ -796,15 +796,15 @@ impl Image {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで h の表示を借用先 dc に転送し、未読込時は現在の背景、バッファ不足時は本文を直接描画します。 */
+/** UI スレッドで h の表示を借用先 dc に転送し、未読込時は現在の背景、バッファ不足時は本文を直接描画します */
 //------------------------------------------------------------------------------
 fn draw(h: HWND, dc: g::HDC) {
 	let mut rect = RECT::default();
-	// SAFETY: UI スレッド上の所有中の子から初期化済みの領域へ寸法を取得する。
+	// SAFETY: UI スレッド上の所有中の子から初期化済みの領域へ寸法を取得する
 	unsafe { wm::GetClientRect(h, &mut rect) };
-	// 最初のファイル読み取りを待つ間も、編集面全体を現在のテーマで塗る。
+	// 最初のファイル読み取りを待つ間も、編集面全体を現在のテーマで塗る
 	let Some(im) = image(h) else {
-		// SAFETY: 描画中に借りた DC に有効な矩形だけを渡し、変更した背景色を元に戻す。
+		// SAFETY: 描画中に借りた DC に有効な矩形だけを渡し、変更した背景色を元に戻す
 		unsafe {
 			let old = g::SetBkColor(dc, Palette::new(theme::dark()).background);
 			g::ExtTextOutW(dc, 0, 0, g::ETO_OPAQUE, &rect, null(), 0, null());
@@ -812,33 +812,33 @@ fn draw(h: HWND, dc: g::HDC) {
 		}
 		return;
 	};
-	// SAFETY: 借用した DC とフォントは解放せず、作成したビットマップを選択解除して解放する。
+	// SAFETY: 借用した DC とフォントは解放せず、作成したビットマップを選択解除して解放する
 	unsafe {
 		let mem = g::CreateCompatibleDC(dc);
 		let bitmap = g::CreateCompatibleBitmap(dc, rect.right, rect.bottom);
 		let buffer = !mem.is_null() && !bitmap.is_null();
-		// 裏画面を用意できなければ通知で借りた描画先に直接描く。
+		// 裏画面を用意できなければ通知で借りた描画先に直接描く
 		let dst = if buffer { mem } else { dc };
 		let saved = g::SaveDC(dst);
-		// 描画先を確実に元に戻せる場合だけフォントや画像を交換する。
+		// 描画先を確実に元に戻せる場合だけフォントや画像を交換する
 		if saved != 0 {
-			// 裏画面を使うときだけ作成したビットマップを選択する。
+			// 裏画面を使うときだけ作成したビットマップを選択する
 			if buffer {
 				g::SelectObject(dst, bitmap);
 			}
 			g::SelectObject(dst, wm::SendMessageW(h, wm::WM_GETFONT, 0, 0) as _);
 			let _ = std::panic::catch_unwind(|| im.draw(dst, rect));
-			// 描き終えた裏画面を一度に転送し、描画途中のちらつきを防ぐ。
+			// 描き終えた裏画面を一度に転送し、描画途中のちらつきを防ぐ
 			if buffer {
 				g::BitBlt(dc, 0, 0, rect.right, rect.bottom, dst, 0, 0, g::SRCCOPY);
 			}
 			g::RestoreDC(dst, saved);
 		}
-		// 描画先への選択を解除した後に作成済みの画像を解放する。
+		// 描画先への選択を解除した後に作成済みの画像を解放する
 		if !bitmap.is_null() {
 			g::DeleteObject(bitmap);
 		}
-		// 裏画面を使えなかった場合も取得済みのメモリ DC を返す。
+		// 裏画面を使えなかった場合も取得済みのメモリ DC を返す
 		if !mem.is_null() {
 			g::DeleteDC(mem);
 		}
@@ -846,9 +846,9 @@ fn draw(h: HWND, dc: g::HDC) {
 }
 
 //------------------------------------------------------------------------------
-/** 編集欄の同期通知を数値に直してキューへ送ります。
+/** 編集欄の同期通知を数値に直してキューへ送ります
  * # Safety
- * UI スレッドでサブクラス化した子の生存中に OS が呼び出します。
+ * UI スレッドでサブクラス化した子の生存中に OS が呼び出します
  */
 //------------------------------------------------------------------------------
 unsafe extern "system" fn proc(
@@ -859,31 +859,31 @@ unsafe extern "system" fn proc(
 	_: usize,
 	_: usize,
 ) -> isize {
-	// SAFETY: 通知中だけ有効な子と描画先を使い、数値以外をキューに渡さない。
+	// SAFETY: 通知中だけ有効な子と描画先を使い、数値以外をキューに渡さない
 	unsafe {
 		match msg {
-			// SS_NOTIFY の標準動作ではバーまで本文扱いになるため、枠の判定は OS に任せます。
+			// SS_NOTIFY の標準動作ではバーまで本文扱いになるため、枠の判定は OS に任せます
 			wm::WM_NCHITTEST => return wm::DefWindowProcW(h, msg, wp, lp),
 			wm::WM_NCLBUTTONDOWN | wm::WM_NCLBUTTONDBLCLK
 				if wp == wm::HTVSCROLL as usize || wp == wm::HTHSCROLL as usize =>
 			{
-				// 表示データがない間はスクロール先を決めない。
+				// 表示データがない間はスクロール先を決めない
 				let Some(im) = image(h) else { return 0 };
 				let vert = wp == wm::HTVSCROLL as usize;
-				// 縦は行、横は桁を単位にして現在位置と移動上限をそろえる。
+				// 縦は行、横は桁を単位にして現在位置と移動上限をそろえる
 				let (cur, limit) = if vert {
 					(im.view.origin.0, im.last.0)
 				} else {
 					(im.view.origin.1, im.last.1)
 				};
-				// つまみを捕捉できた場合は標準の追跡ループに入らず移動を受け取る。
+				// つまみを捕捉できた場合は標準の追跡ループに入らず移動を受け取る
 				if begin_thumb(h, vert, lp, limit) {
 					return 0;
 				}
-				// 標準追跡中は内部ループが投稿を消費するため、終了後に外側のループへ送ります。
+				// 標準追跡中は内部ループが投稿を消費するため、終了後に外側のループへ送ります
 				let old = TRACK.replace(Some((h, vert, cur)));
 				let result = wm::DefWindowProcW(h, wm::WM_NCLBUTTONDOWN, wp, lp);
-				// 標準処理で位置が変わった場合だけ最後の移動先を外側のループへ送る。
+				// 標準処理で位置が変わった場合だけ最後の移動先を外側のループへ送る
 				if let Some((_, _, dest)) = TRACK.replace(old)
 					&& dest != cur
 				{
@@ -892,10 +892,10 @@ unsafe extern "system" fn proc(
 				return result;
 			}
 			wm::WM_MOUSEMOVE | wm::WM_LBUTTONUP if tracking(h) => {
-				// 捕捉開始時に控えた移動量と文書の上限を基準にする。
+				// 捕捉開始時に控えた移動量と文書の上限を基準にする
 				if let Some(mut thumb) = THUMB.get() {
 					let pos = axis(lp, thumb.vertical);
-					// 対象の軸で座標が変わったときだけ新しい移動先を通知する。
+					// 対象の軸で座標が変わったときだけ新しい移動先を通知する
 					if pos != thumb.previous {
 						let dest = thumb_position(pos - thumb.origin, thumb.travel, thumb.limit);
 						thumb.previous = pos;
@@ -903,10 +903,10 @@ unsafe extern "system" fn proc(
 						wm::PostMessageW(h, SCROLL, usize::from(thumb.vertical), dest as isize);
 					}
 				}
-				// 解放位置まで反映してからつまみの追跡を終える。
+				// 解放位置まで反映してからつまみの追跡を終える
 				if msg == wm::WM_LBUTTONUP {
 					THUMB.set(None);
-					// 捕捉先が別の部品に切り替わっていれば解放しない。
+					// 捕捉先が別の部品に切り替わっていれば解放しない
 					if kb::GetCapture() == h {
 						kb::ReleaseCapture();
 					}
@@ -914,15 +914,15 @@ unsafe extern "system" fn proc(
 				return 0;
 			}
 			wm::WM_NCDESTROY | wm::WM_CAPTURECHANGED | wm::WM_CANCELMODE => {
-				// 中断された編集欄の追跡だけを破棄し、他の欄には影響させない。
+				// 中断された編集欄の追跡だけを破棄し、他の欄には影響させない
 				if tracking(h) {
 					THUMB.set(None);
-					// 中止通知の時点で自分が捕捉している場合に限り明示的に解除する。
+					// 中止通知の時点で自分が捕捉している場合に限り明示的に解除する
 					if msg == wm::WM_CANCELMODE && kb::GetCapture() == h {
 						kb::ReleaseCapture();
 					}
 				}
-				// 破棄したハンドルが再利用されても以前の文書を描かないようにする。
+				// 破棄したハンドルが再利用されても以前の文書を描かないようにする
 				if msg == wm::WM_NCDESTROY {
 					IMAGES.with_borrow_mut(|v| v.retain(|p| p.0 != h));
 				}
@@ -936,7 +936,7 @@ unsafe extern "system" fn proc(
 				return 0;
 			}
 			wm::WM_IME_STARTCOMPOSITION => {
-				// 入力開始時の表示内容から IME の変換位置を決める。
+				// 入力開始時の表示内容から IME の変換位置を決める
 				if let Some(im) = image(h) {
 					im.ime(h);
 				}
@@ -944,29 +944,29 @@ unsafe extern "system" fn proc(
 			wm::WM_ERASEBKGND => return 1,
 			wm::WM_PAINT | wm::WM_PRINTCLIENT => {
 				let mut ps = g::PAINTSTRUCT::default();
-				// 通常の再描画では DC を取得し、転送用の描画では指定された DC を借りる。
+				// 通常の再描画では DC を取得し、転送用の描画では指定された DC を借りる
 				let dc = if msg == wm::WM_PAINT {
 					g::BeginPaint(h, &mut ps)
 				} else {
 					wp as g::HDC
 				};
-				// 有効な描画先に限り描画し、失敗を OS の呼び出し境界で止める。
+				// 有効な描画先に限り描画し、失敗を OS の呼び出し境界で止める
 				if !dc.is_null() {
 					let _ = std::panic::catch_unwind(|| draw(h, dc));
 				}
-				// 自分で開始した描画だけを終了し、借りた DC は解放しない。
+				// 自分で開始した描画だけを終了し、借りた DC は解放しない
 				if msg == wm::WM_PAINT {
 					g::EndPaint(h, &ps);
 				}
 				return 0;
 			}
 			wm::WM_VSCROLL | wm::WM_HSCROLL => {
-				// 表示データの登録前はバーの通知で文書を移動しない。
+				// 表示データの登録前はバーの通知で文書を移動しない
 				let Some(im) = image(h) else {
 					return 0;
 				};
 				let vert = msg == wm::WM_VSCROLL;
-				// 操作した軸で現在位置とページ移動幅をそろえる。
+				// 操作した軸で現在位置とページ移動幅をそろえる
 				let (cur, max, page, bar) = if vert {
 					(im.view.origin.0, im.last.0, im.size.0, wm::SB_VERT)
 				} else {
@@ -989,7 +989,7 @@ unsafe extern "system" fn proc(
 							fMask: wm::SIF_TRACKPOS,
 							..Default::default()
 						};
-						// つまみの位置を取得できなければ誤って先頭へ移動しない。
+						// つまみの位置を取得できなければ誤って先頭へ移動しない
 						if wm::GetScrollInfo(h, bar, &mut info) == 0 {
 							return 0;
 						}
@@ -998,7 +998,7 @@ unsafe extern "system" fn proc(
 					}
 					_ => return 0,
 				};
-				// 標準の追跡中は最新位置を保持し、内部ループの終了後に配送する。
+				// 標準の追跡中は最新位置を保持し、内部ループの終了後に配送する
 				if tracked.is_some() {
 					TRACK.set(Some((h, vert, x.min(max))));
 				} else {

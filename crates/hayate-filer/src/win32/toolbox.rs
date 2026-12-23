@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: toolbox.rs
- * - 概要: 一覧のツールメニューとキー操作の実行条件を共有します。
- * - バージョン: 01.04.00
+ * - 概要: 一覧のツールメニューとキー操作の実行条件を共有します
+ * - バージョン: 01.04.01
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -35,13 +35,13 @@ pub(super) const IMPORT: usize = 6110;
 pub(super) const SECURE_EXPORT: usize = 6111;
 
 //------------------------------------------------------------------------------
-/** t の表示名と bindings に応じたショートカットを主画面の順に返します。番号ゼロは区切りです。 */
+/** t の表示名と bindings に応じたショートカットを主画面の順に返します。番号ゼロは区切りです */
 //------------------------------------------------------------------------------
 pub(super) fn items(
 	t: &crate::language::Labels,
 	bindings: super::Bindings,
 ) -> [(usize, &'static str, &'static str); 13] {
-	// 既存の割り当てが優先される場合、実行できないキーを表示しない。
+	// 既存の割り当てが優先される場合、実行できないキーを表示しない
 	let hint = |code, suffix| {
 		let key = crate::shortcuts::Key {
 			code,
@@ -74,12 +74,12 @@ pub(super) fn items(
 
 //------------------------------------------------------------------------------
 /** 主画面のメニューまたは移動可否が変化したときだけ履歴項目を更新します。
- * 前回のハンドルは比較にだけ用い、失敗した場合は次の通知で再試行します。
+ * 前回のハンドルは比較にだけ用い、失敗した場合は次の通知で再試行します
  */
 //------------------------------------------------------------------------------
 pub(super) fn sync_history(ui: &Screen, previous: &mut Option<(wm::HMENU, [bool; 2])>) {
 	let state = super::tabs::travel_state(&ui.panes[ui.active]);
-	// SAFETY: UI スレッドで主画面が現在所有するメニューだけを同期操作する。
+	// SAFETY: UI スレッドで主画面が現在所有するメニューだけを同期操作する
 	unsafe {
 		let menu = wm::GetMenu(ui.frame.handle);
 		if menu.is_null() || *previous == Some((menu, state)) {
@@ -100,7 +100,7 @@ pub(super) fn sync_history(ui: &Screen, previous: &mut Option<(wm::HMENU, [bool;
 }
 
 //------------------------------------------------------------------------------
-/** 主画面のメニューと一覧の初回キー押下を識別します。入力欄や既存の割り当ては横取りしません。 */
+/** 主画面のメニューと一覧の初回キー押下を識別します。入力欄や既存の割り当ては横取りしません */
 //------------------------------------------------------------------------------
 pub(super) fn action(ui: &Screen, msg: &wm::MSG) -> Option<usize> {
 	if msg.message == frame::COMMAND && msg.hwnd == ui.frame.handle {
@@ -124,7 +124,7 @@ pub(super) fn action(ui: &Screen, msg: &wm::MSG) -> Option<usize> {
 	Some(command)
 }
 
-/** 一覧の修飾キーを判定します。割り当て済みのキーは呼び出し側で優先します。 */
+/** 一覧の修飾キーを判定します。割り当て済みのキーは呼び出し側で優先します */
 pub(super) fn shortcut(key: crate::shortcuts::Key) -> Option<usize> {
 	match (key.ctrl, key.alt, key.shift, key.code) {
 		(false, false, true, 39) => Some(ADD),
@@ -137,7 +137,7 @@ pub(super) fn shortcut(key: crate::shortcuts::Key) -> Option<usize> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで id の操作を開始します。変更中は復元を拒否し、履歴の端ではファイルに触れません。 */
+/** UI スレッドで id の操作を開始します。変更中は復元を拒否し、履歴の端ではファイルに触れません */
 //------------------------------------------------------------------------------
 pub(super) fn execute(ui: &mut Screen, id: usize, busy: bool) -> io::Result<()> {
 	match id {

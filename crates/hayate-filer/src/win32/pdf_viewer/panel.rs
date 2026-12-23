@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: panel.rs
- * - 概要: PDF 本文の選択、変更履歴と非同期の別名保存を管理します。
- * - バージョン: 01.05.01
+ * - 概要: PDF 本文の選択、変更履歴と非同期の別名保存を管理します
+ * - バージョン: 01.05.02
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -34,7 +34,7 @@ pub(super) const EDIT: usize = 2307;
 const LIST: usize = 2308;
 pub(super) const FIELD: usize = 2309;
 const APPLY: usize = 2310;
-/// 保存先の選択を UI ループへ委ねるボタンです。
+/// 保存先の選択を UI ループへ委ねるボタンです
 pub(super) const SAVE: usize = 2311;
 const UNDO: usize = 2312;
 const ADD: usize = 2315;
@@ -46,123 +46,123 @@ const SIZES: [u16; 21] = [
 ];
 const HEADING: usize = 2313;
 
-/// PDF 編集用コントロールと未保存の文字列。親の UI スレッドだけが所有します。
+/// PDF 編集用コントロールと未保存の文字列。親の UI スレッドだけが所有します
 pub(super) struct Panel {
-	/// 閲覧中も表示する切替ボタンです。
+	/// 閲覧中も表示する切替ボタンです
 	pub(super) toggle: HWND,
-	/// 見出しと編集操作の子です。
+	/// 見出しと編集操作の子です
 	children: [HWND; 6],
-	/// 解析時点の原文です。
+	/// 解析時点の原文です
 	source: Option<Arc<Source>>,
-	/// 別スレッドで処理中の読み込みです。
+	/// 別スレッドで処理中の読み込みです
 	reader: Option<JoinHandle<io::Result<Arc<Source>>>>,
-	/// 保存中は編集や終了を受け付けません。
+	/// 保存中は編集や終了を受け付けません
 	writer: Option<JoinHandle<io::Result<PathBuf>>>,
-	/// 現在の選択です。
+	/// 現在の選択です
 	selected: Option<usize>,
-	/// 原本と異なる文字列です。
+	/// 原本と異なる文字列です
 	changes: Changes,
-	/// 最後に別名保存した変更です。
+	/// 最後に別名保存した変更です
 	saved: Changes,
-	/// 行番号と反映直前の値です。
+	/// 行番号と反映直前の値です
 	undo: Vec<Before>,
-	/// 用紙の表示と座標変換です。
+	/// 用紙の表示と座標変換です
 	canvas: super::canvas::Canvas,
-	/// 追加、前ページ、現在位置、次ページの順です。
+	/// 追加、前ページ、現在位置、次ページの順です
 	tools: [HWND; 4],
-	/// 表示倍率と書式を操作するバーです。
+	/// 表示倍率と書式を操作するバーです
 	bar: format::Bar,
-	/// 本文の未反映の書式です。
+	/// 本文の未反映の書式です
 	pending_style: Option<Style>,
-	/// 追加待ちで設定した書式です。
+	/// 追加待ちで設定した書式です
 	defaults: Style,
-	/// ポイント数の入力欄です。
+	/// ポイント数の入力欄です
 	size_box: HWND,
-	/// 単位付きのサイズ見出しです。
+	/// 単位付きのサイズ見出しです
 	size_label: HWND,
-	/// 次に置く追加行のポイント数です。
+	/// 次に置く追加行のポイント数です
 	default_size: f32,
-	/// 本文入力中に仮指定した大きさです。
+	/// 本文入力中に仮指定した大きさです
 	proposed: Option<f32>,
-	/// ポイント数を手入力している間だけ真です。
+	/// ポイント数を手入力している間だけ真です
 	typing_size: bool,
-	/// 表示中のページ番号です。
+	/// 表示中のページ番号です
 	page: u32,
-	/// 追加位置を待っている間だけ真です。
+	/// 追加位置を待っている間だけ真です
 	placing: bool,
-	/// 反映済みの追加行です。
+	/// 反映済みの追加行です
 	added: Vec<Addition>,
-	/// 保存済みの追加行です。
+	/// 保存済みの追加行です
 	saved_added: Vec<Addition>,
-	/// 入力中の追加行。新規の場合は番号がありません。
+	/// 入力中の追加行。新規の場合は番号がありません
 	draft: Option<(Option<usize>, Addition)>,
-	/// 直接編集中の矩形です。
+	/// 直接編集中の矩形です
 	inline: Option<[f32; 4]>,
-	/// 通常位置の余白、上端、横幅です。
+	/// 通常位置の余白、上端、横幅です
 	home: (i32, i32, i32),
-	/// 選択した追加行です。
+	/// 選択した追加行です
 	chosen: Option<usize>,
-	/// 用紙上で押し始めた画素座標です。
+	/// 用紙上で押し始めた画素座標です
 	drag: Option<(i32, i32)>,
-	/// 取り消した操作をやり直すための逆操作です。
+	/// 取り消した操作をやり直すための逆操作です
 	redo: Vec<Before>,
-	/// リストへの追加を分割するための次行です。
+	/// リストへの追加を分割するための次行です
 	next: usize,
 }
 
 //------------------------------------------------------------------------------
-/** 同じ UI スレッド上で所有するコントロールの文字列を更新します。 */
+/** 同じ UI スレッド上で所有するコントロールの文字列を更新します */
 //------------------------------------------------------------------------------
 fn set(window: HWND, text: &str) {
-	// SAFETY: 文字列は同期呼び出し中有効です。
+	// SAFETY: 文字列は同期呼び出し中有効です
 	unsafe {
 		wm::SetWindowTextW(window, wide(text).as_ptr());
 	}
 }
 
 //------------------------------------------------------------------------------
-/** 追加文字の行をページ座標に戻し、再編集の対象を求めます。 */
+/** 追加文字の行をページ座標に戻し、再編集の対象を求めます */
 //------------------------------------------------------------------------------
 fn bounds(a: &Addition) -> [f32; 4] {
 	let width = a
 		.text
 		.chars()
-		// 追記の当たり判定では半角英数を全角より狭く見積もる。
+		// 追記の当たり判定では半角英数を全角より狭く見積もる
 		.map(|c| if c.is_ascii() { 0.56 } else { 1.0 })
 		.sum::<f32>()
 		.max(1.);
 	[a.x, a.y - a.size, a.x + width * a.size, a.y + a.size * 0.25]
 }
 
-/// 直前に反映した本文または追加行の状態です。
+/// 直前に反映した本文または追加行の状態です
 enum Before {
-	/// 元の本文と置換前の値です。
+	/// 元の本文と置換前の値です
 	Text(usize, Option<Change>),
-	/// 指定位置に行を追加しました。
+	/// 指定位置に行を追加しました
 	New(usize),
-	/// 既存の追記を再編集しました。
+	/// 既存の追記を再編集しました
 	Added(usize, Addition),
-	/// 削除前の追記とその位置です。
+	/// 削除前の追記とその位置です
 	Deleted(usize, Addition),
 }
 
 impl Panel {
 	//------------------------------------------------------------------------------
-	/** 現在の編集対象に対する書式だけを取得します。 */
+	/** 現在の編集対象に対する書式だけを取得します */
 	//------------------------------------------------------------------------------
 	fn style(&self) -> Style {
-		// 追記の位置を選ぶ間は次に置く文字用の書式を見せる。
+		// 追記の位置を選ぶ間は次に置く文字用の書式を見せる
 		if self.placing {
 			return self.defaults;
 		}
-		// 確定前の入力欄には編集中の書式を優先する。
+		// 確定前の入力欄には編集中の書式を優先する
 		if let Some((_, a)) = &self.draft {
 			return Style {
 				bold: a.bold,
 				color: a.color,
 			};
 		}
-		// 用紙上で選んだ追記の書式を一覧の選択より優先する。
+		// 用紙上で選んだ追記の書式を一覧の選択より優先する
 		if let Some(i) = self.chosen {
 			let a = &self.added[i];
 			return Style {
@@ -170,7 +170,7 @@ impl Panel {
 				color: a.color,
 			};
 		}
-		// 本文行では仮指定を優先し、変更がなければ原稿の書式を使う。
+		// 本文行では仮指定を優先し、変更がなければ原稿の書式を使う
 		if let Some(i) = self.selected {
 			return self.pending_style.unwrap_or_else(|| {
 				self.changes.get(&i).map_or(Style::default(), |c| Style {
@@ -183,21 +183,21 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 追記と既存本文の書式を更新し、入力中の変更は確定まで原稿に反映しません。 */
+	/** 追記と既存本文の書式を更新し、入力中の変更は確定まで原稿に反映しません */
 	//------------------------------------------------------------------------------
 	fn format(&mut self, style: Style) -> io::Result<()> {
-		// 同じ書式の再選択で取り消し履歴を増やさない。
+		// 同じ書式の再選択で取り消し履歴を増やさない
 		if self.style() == style {
 			return Ok(());
 		}
-		// 配置待ちの書式は次の追記だけに使う。
+		// 配置待ちの書式は次の追記だけに使う
 		if self.placing {
 			self.defaults = style;
-		// 下書き中の変更は文字の確定とまとめて履歴に残す。
+		// 下書き中の変更は文字の確定とまとめて履歴に残す
 		} else if let Some((_, a)) = &mut self.draft {
 			a.bold = style.bold;
 			a.color = style.color;
-		// 反映済みの追記は書式だけを一段で元に戻せるようにする。
+		// 反映済みの追記は書式だけを一段で元に戻せるようにする
 		} else if let Some(i) = self.chosen {
 			let a = &mut self.added[i];
 			self.undo.push(Before::Added(i, a.clone()));
@@ -205,10 +205,10 @@ impl Panel {
 			a.bold = style.bold;
 			a.color = style.color;
 			self.canvas.update(false);
-		// 本文の書式変更を直接入力の確定まで仮置きする。
+		// 本文の書式変更を直接入力の確定まで仮置きする
 		} else if self.selected.is_some() {
 			self.pending_style = Some(style);
-			// 一覧から操作した書式は即座に原稿へ反映する。
+			// 一覧から操作した書式は即座に原稿へ反映する
 			if self.inline.is_none() {
 				self.apply()?;
 			}
@@ -216,7 +216,7 @@ impl Panel {
 			self.defaults = style;
 		}
 		self.enable();
-		// 入力中の書体が変わっても基準線が動かないよう再配置する。
+		// 入力中の書体が変わっても基準線が動かないよう再配置する
 		if self.inline.is_some() {
 			self.position()?;
 		}
@@ -224,7 +224,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 表示だけを変更し、入力欄にある文字・選択と原稿の用紙座標は維持します。 */
+	/** 表示だけを変更し、入力欄にある文字・選択と原稿の用紙座標は維持します */
 	//------------------------------------------------------------------------------
 	fn zoom(&mut self, id: usize) -> io::Result<()> {
 		self.stop_drag();
@@ -242,10 +242,10 @@ impl Panel {
 		self.canvas.zoom(percent, focus);
 		self.bar
 			.sync(self.style(), true, self.children[1], self.inline.is_some());
-		// 倍率変更後も同じ行で入力を続けられるよう位置とフォーカスを戻す。
+		// 倍率変更後も同じ行で入力を続けられるよう位置とフォーカスを戻す
 		if self.inline.is_some() {
 			self.position()?;
-			// SAFETY: 倍率ボタンを押したあとも同じ編集欄で入力を継続します。
+			// SAFETY: 倍率ボタンを押したあとも同じ編集欄で入力を継続します
 			unsafe {
 				kb::SetFocus(self.children[1]);
 			}
@@ -254,10 +254,10 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 拡大縮小と横スクロールを処理し、本文入力を確定せずに視点を変えます。 */
+	/** 拡大縮小と横スクロールを処理し、本文入力を確定せずに視点を変えます */
 	//------------------------------------------------------------------------------
 	fn viewport(&mut self, msg: &wm::MSG) -> io::Result<bool> {
-		// キーとホイール以外は用紙の操作対象から外す。
+		// キーとホイール以外は用紙の操作対象から外す
 		if !matches!(
 			msg.message,
 			wm::WM_KEYDOWN | wm::WM_MOUSEWHEEL | wm::WM_MOUSEHWHEEL
@@ -265,9 +265,9 @@ impl Panel {
 			return Ok(false);
 		}
 		let ctrl = super::control_pressed();
-		// キーによる倍率操作とホイールの移動量計算を分ける。
+		// キーによる倍率操作とホイールの移動量計算を分ける
 		if msg.message == wm::WM_KEYDOWN {
-			// 修飾なしの文字入力をショートカットとして扱わない。
+			// 修飾なしの文字入力をショートカットとして扱わない
 			if !ctrl {
 				return Ok(false);
 			}
@@ -283,23 +283,23 @@ impl Panel {
 			}
 		} else {
 			let delta = (msg.wParam >> 16) as i16 as i32;
-			// ホイール通知に記録された Ctrl 状態も倍率操作に反映する。
+			// ホイール通知に記録された Ctrl 状態も倍率操作に反映する
 			if ctrl || msg.wParam & 8 != 0 {
-				// 回転方向に応じてボタンと同じ一段分の倍率変更を行う。
+				// 回転方向に応じてボタンと同じ一段分の倍率変更を行う
 				self.zoom(if delta > 0 { format::IN } else { format::OUT })?;
-			// 一覧やコンボのスクロールは各コントロールへ任せる。
+			// 一覧やコンボのスクロールは各コントロールへ任せる
 			} else if msg.hwnd == self.canvas.handle
 				|| msg.hwnd == self.children[1] && self.inline.is_some()
 			{
-				// 入力欄や移動候補の位置と用紙がずれないようスクロールを抑える。
+				// 入力欄や移動候補の位置と用紙がずれないようスクロールを抑える
 				if self.inline.is_some() || self.drag.is_some() {
 					return Ok(true);
 				}
 				let amount = delta * self.home.0 / 24;
-				// 水平ホイールの横方向は通知の符号を保つ。
+				// 水平ホイールの横方向は通知の符号を保つ
 				if msg.message == wm::WM_MOUSEHWHEEL {
 					self.canvas.scroll_x(amount);
-				// Shift と縦ホイールの組合せを横移動に読み替える。
+				// Shift と縦ホイールの組合せを横移動に読み替える
 				} else if msg.wParam & 4 != 0 {
 					self.canvas.scroll_x(-amount);
 				} else {
@@ -313,7 +313,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 本文の設定値を元のサイズと区別し、未反映の入力を優先します。 */
+	/** 本文の設定値を元のサイズと区別し、未反映の入力を優先します */
 	//------------------------------------------------------------------------------
 	fn row_size(&self, i: usize) -> Option<f32> {
 		let original = self.source.as_ref()?.rows.get(i)?.baseline?.1;
@@ -326,12 +326,12 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 基準線を保ったまま変更後の文字サイズに合わせて選択範囲を伸縮します。 */
+	/** 基準線を保ったまま変更後の文字サイズに合わせて選択範囲を伸縮します */
 	//------------------------------------------------------------------------------
 	fn row_area(&self, i: usize) -> Option<[f32; 4]> {
 		let row = self.source.as_ref()?.rows.get(i)?;
 		let [l, t, r, b] = row.area?;
-		// 基準線のない文字は元の選択領域を維持する。
+		// 基準線のない文字は元の選択領域を維持する
 		let Some((y, em)) = row.baseline else {
 			return row.area;
 		};
@@ -345,18 +345,18 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 追加待ち、入力中、追記選択、本文選択の状態に対応するポイント数を返します。 */
+	/** 追加待ち、入力中、追記選択、本文選択の状態に対応するポイント数を返します */
 	//------------------------------------------------------------------------------
 	fn current_size(&self) -> Option<f32> {
-		// 配置前のサイズ操作は次に追加する行の既定値を対象とする。
+		// 配置前のサイズ操作は次に追加する行の既定値を対象とする
 		if self.placing {
 			return Some(self.default_size);
 		}
-		// 入力中の追記には未確定の大きさを表示する。
+		// 入力中の追記には未確定の大きさを表示する
 		if let Some((_, a)) = &self.draft {
 			return Some(a.size);
 		}
-		// 移動対象を選択中ならその行の文字高を表示する。
+		// 移動対象を選択中ならその行の文字高を表示する
 		if let Some(i) = self.chosen {
 			return Some(self.added[i].size);
 		}
@@ -365,7 +365,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** ポイント数を最大小数二桁で表示します。原稿の値は丸めません。 */
+	/** ポイント数を最大小数二桁で表示します。原稿の値は丸めません */
 	//------------------------------------------------------------------------------
 	fn show_size(&self) {
 		self.bar.sync(
@@ -382,32 +382,32 @@ impl Panel {
 				.to_owned()
 		});
 		set(self.size_box, &label);
-		// SAFETY: 所有するコンボだけを有効化し、保存中や方向不明の文字では変更を防ぎます。
+		// SAFETY: 所有するコンボだけを有効化し、保存中や方向不明の文字では変更を防ぎます
 		unsafe {
 			kb::EnableWindow(self.size_box, i32::from(size.is_some() && !self.saving()));
 		}
 	}
 
 	//------------------------------------------------------------------------------
-	/** 既存の本文または選択した追記のサイズを変更します。入力中は確定まで履歴を保留します。 */
+	/** 既存の本文または選択した追記のサイズを変更します。入力中は確定まで履歴を保留します */
 	//------------------------------------------------------------------------------
 	fn resize_text(&mut self, size: f32) -> io::Result<()> {
-		// 指定範囲外や文字高を求められない行には変更を適用しない。
+		// 指定範囲外や文字高を求められない行には変更を適用しない
 		if !(1.0..=300.).contains(&size) || self.current_size().is_none() {
 			self.show_size();
 			return Ok(());
 		}
-		// 配置待ちの変更を既存の行に波及させない。
+		// 配置待ちの変更を既存の行に波及させない
 		if self.placing {
 			self.default_size = size;
-		// 下書きの文字高に合わせて入力矩形も更新する。
+		// 下書きの文字高に合わせて入力矩形も更新する
 		} else if let Some((_, a)) = &mut self.draft {
 			a.size = size;
 			self.inline = Some(bounds(a));
 			self.position()?;
-		// 追記のサイズ変更では位置と他の行の内容を保持する。
+		// 追記のサイズ変更では位置と他の行の内容を保持する
 		} else if let Some(i) = self.chosen {
-			// 実際に大きさが変わるときだけ履歴を記録する。
+			// 実際に大きさが変わるときだけ履歴を記録する
 			if self.added[i].size != size {
 				self.undo.push(Before::Added(i, self.added[i].clone()));
 				self.redo.clear();
@@ -416,10 +416,10 @@ impl Panel {
 				self.canvas.highlight(Some(bounds(&self.added[i])), true);
 				self.enable();
 			}
-		// 既存本文は元の基準線に対するサイズを仮指定する。
+		// 既存本文は元の基準線に対するサイズを仮指定する
 		} else if let Some(i) = self.selected {
 			self.proposed = Some(size);
-			// 直接入力中は入力欄の大きさだけを変えて確定を待つ。
+			// 直接入力中は入力欄の大きさだけを変えて確定を待つ
 			if self.inline.is_some() {
 				self.inline = self.row_area(i);
 				self.position()?;
@@ -434,14 +434,14 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 手入力の数値を検証し、範囲外や数値以外の場合は直前の表示に戻します。 */
+	/** 手入力の数値を検証し、範囲外や数値以外の場合は直前の表示に戻します */
 	//------------------------------------------------------------------------------
 	fn accept_size(&mut self) -> io::Result<()> {
 		let mut text = [0u16; 32];
-		// SAFETY: 自画面のコンボから固定長のバッファに終端を含めて読み取ります。
+		// SAFETY: 自画面のコンボから固定長のバッファに終端を含めて読み取ります
 		let n = unsafe { wm::GetWindowTextW(self.size_box, text.as_mut_ptr(), text.len() as i32) };
 		let value = String::from_utf16_lossy(&text[..n as usize]);
-		// 小数点の表記を揃えてから検証し、解釈できない入力は適用中のサイズに戻す。
+		// 小数点の表記を揃えてから検証し、解釈できない入力は適用中のサイズに戻す
 		match value.trim().replace(',', ".").parse::<f32>() {
 			Ok(size) => self.resize_text(size)?,
 			Err(_) => self.show_size(),
@@ -450,7 +450,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** ページ数と移動可否を現在の用紙に合わせます。 */
+	/** ページ数と移動可否を現在の用紙に合わせます */
 	//------------------------------------------------------------------------------
 	fn page_info(&self) {
 		let total = self.source.as_ref().map_or(0, |s| s.pages.len());
@@ -459,17 +459,17 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 入力欄を一覧下またはページ上へ移し、同じ子ウィンドウを前面に保ちます。 */
+	/** 入力欄を一覧下またはページ上へ移し、同じ子ウィンドウを前面に保ちます */
 	//------------------------------------------------------------------------------
 	fn position(&mut self) -> io::Result<()> {
 		let (px, top, w) = self.home;
 		let field = self.children[1];
-		// 用紙上で直接編集するときだけ本文の基準線を使う。
+		// 用紙上で直接編集するときだけ本文の基準線を使う
 		if let Some(area) = self.inline {
 			let row = self
 				.selected
 				.and_then(|i| self.source.as_ref()?.rows.get(i));
-			// 追記には埋め込み用書体に対応する字形と独自の基準線を使う。
+			// 追記には埋め込み用書体に対応する字形と独自の基準線を使う
 			let (metrics, name) = if let Some((_, a)) = &self.draft {
 				((a.y, a.size), "MS Gothic")
 			} else {
@@ -493,7 +493,7 @@ impl Panel {
 			};
 			let bold = self.style().bold || name.contains("Bold");
 			let r = self.canvas.input_rect(field, area, metrics, name, bold)?;
-			// SAFETY: 同じ親に属する入力欄だけを前に出します。
+			// SAFETY: 同じ親に属する入力欄だけを前に出します
 			unsafe {
 				check(wm::SetWindowPos(
 					field,
@@ -506,12 +506,12 @@ impl Panel {
 				))?;
 			}
 		} else {
-			// SAFETY: 一覧と入力欄の所有者は同じで、通常の UI 書体は親の存続中有効です。
+			// SAFETY: 一覧と入力欄の所有者は同じで、通常の UI 書体は親の存続中有効です
 			unsafe {
 				let normal = wm::SendMessageW(self.children[0], wm::WM_GETFONT, 0, 0);
 				wm::SendMessageW(field, wm::WM_SETFONT, normal as usize, 1);
 			}
-			// SAFETY: ページ上の画素を一覧下へ持ち込まず、通常位置で再描画します。
+			// SAFETY: ページ上の画素を一覧下へ持ち込まず、通常位置で再描画します
 			unsafe {
 				check(wm::SetWindowPos(
 					field,
@@ -524,10 +524,10 @@ impl Panel {
 				))?;
 			}
 		}
-		// SAFETY: 移動後の入力欄と隣接する操作欄の枠を含めて無効化します。
-		// 用紙や親全体の消去は行いません。
+		// SAFETY: 移動後の入力欄と隣接する操作欄の枠を含めて無効化します
+		// 用紙や親全体の消去は行いません
 		unsafe {
-			// 入力欄の旧位置に枠が残らないよう周囲の操作部品まで更新する。
+			// 入力欄の旧位置に枠が残らないよう周囲の操作部品まで更新する
 			for h in self.tools.into_iter().chain([field]) {
 				gdi::RedrawWindow(
 					h,
@@ -541,7 +541,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 反映前の行を閉じ、一覧で選んだ値を復元します。 */
+	/** 反映前の行を閉じ、一覧で選んだ値を復元します */
 	//------------------------------------------------------------------------------
 	fn restore(&mut self) -> io::Result<()> {
 		self.inline = None;
@@ -557,16 +557,16 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 追加待ちの表示を切り替え、次の一回だけ位置を受け付けます。 */
+	/** 追加待ちの表示を切り替え、次の一回だけ位置を受け付けます */
 	//------------------------------------------------------------------------------
 	fn adding(&mut self, pdf: &Browser, on: bool) {
 		self.placing = on;
 		self.show_size();
-		// SAFETY: プッシュ型チェックボタンに選択状態を渡します。
+		// SAFETY: プッシュ型チェックボタンに選択状態を渡します
 		unsafe {
 			wm::SendMessageW(self.tools[0], wm::BM_SETCHECK, usize::from(on), 0);
 		}
-		// 追加待ちの間は用紙上の配置位置を案内する。
+		// 追加待ちの間は用紙上の配置位置を案内する
 		if on {
 			set(pdf.status, pdf.labels.pdf_position)
 		} else {
@@ -575,15 +575,15 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 選択中のページを変更します。前のページの入力は呼び出し元で確定します。 */
+	/** 選択中のページを変更します。前のページの入力は呼び出し元で確定します */
 	//------------------------------------------------------------------------------
 	fn navigate(&mut self, page: u32) {
-		// ページをまたぐときだけ旧ページの選択とプレビューを破棄する。
+		// ページをまたぐときだけ旧ページの選択とプレビューを破棄する
 		if page != self.page {
 			self.page = page;
 			self.canvas.update(true);
 			self.selected = None;
-			// SAFETY: 一覧の選択だけを解除します。
+			// SAFETY: 一覧の選択だけを解除します
 			unsafe {
 				wm::SendMessageW(self.children[0], wm::LB_SETCURSEL, usize::MAX, 0);
 			}
@@ -593,7 +593,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 同じ場所では最後に追加した文字を優先します。 */
+	/** 同じ場所では最後に追加した文字を優先します */
 	//------------------------------------------------------------------------------
 	fn added_at(&self, x: f32, y: f32) -> Option<usize> {
 		self.added.iter().rposition(|a| {
@@ -603,15 +603,15 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 捕捉中の移動を終了し、最後に確定した位置に枠を戻します。 */
+	/** 捕捉中の移動を終了し、最後に確定した位置に枠を戻します */
 	//------------------------------------------------------------------------------
 	fn stop_drag(&mut self) {
-		// ドラッグを終えた最初の通知だけで仮表示を消す。
+		// ドラッグを終えた最初の通知だけで仮表示を消す
 		if self.drag.take().is_some() {
 			self.canvas.ghost("");
-			// SAFETY: この用紙で開始した捕捉だけを解放します。
+			// SAFETY: この用紙で開始した捕捉だけを解放します
 			unsafe {
-				// 他の子へ移ったマウスの捕捉を解除しない。
+				// 他の子へ移ったマウスの捕捉を解除しない
 				if kb::GetCapture() == self.canvas.handle {
 					kb::ReleaseCapture();
 				}
@@ -622,11 +622,11 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 追記の選択を解除します。入力欄の選択には影響しません。 */
+	/** 追記の選択を解除します。入力欄の選択には影響しません */
 	//------------------------------------------------------------------------------
 	fn deselect(&mut self) {
 		self.stop_drag();
-		// 追記の選択解除時に文字高と選択枠を本文の操作に戻す。
+		// 追記の選択解除時に文字高と選択枠を本文の操作に戻す
 		if self.chosen.take().is_some() {
 			self.show_size();
 			self.canvas.highlight(None, false);
@@ -634,12 +634,12 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 選択した行の左上を指定座標に合わせ、移動一回分の履歴を追加します。 */
+	/** 選択した行の左上を指定座標に合わせ、移動一回分の履歴を追加します */
 	//------------------------------------------------------------------------------
 	fn relocate(&mut self, i: usize, area: [f32; 4]) {
 		let a = &mut self.added[i];
 		let y = area[1] + a.size;
-		// 端に達して動かなかった操作を履歴に残さない。
+		// 端に達して動かなかった操作を履歴に残さない
 		if a.x == area[0] && a.y == y {
 			return;
 		}
@@ -653,14 +653,14 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 選択した追記だけを移動します。ドラッグ中の候補位置はボタンを離すまで原稿に反映しません。 */
+	/** 選択した追記だけを移動します。ドラッグ中の候補位置はボタンを離すまで原稿に反映しません */
 	//------------------------------------------------------------------------------
 	fn move_input(&mut self, msg: &wm::MSG) -> bool {
-		// 追記が未選択なら矢印キーなどを通常操作に使う。
+		// 追記が未選択なら矢印キーなどを通常操作に使う
 		let Some(i) = self.chosen else { return false };
-		// 追記の操作中は画面を閉じる前にその操作を解除する。
+		// 追記の操作中は画面を閉じる前にその操作を解除する
 		if msg.message == wm::WM_KEYDOWN && msg.wParam == usize::from(kb::VK_ESCAPE) {
-			// 移動の取消では追記自体の選択を維持する。
+			// 移動の取消では追記自体の選択を維持する
 			if self.drag.is_some() {
 				self.stop_drag();
 			} else {
@@ -668,13 +668,13 @@ impl Panel {
 			}
 			return true;
 		}
-		// 入力欄でのカーソル移動を追記の移動に使わない。
+		// 入力欄でのカーソル移動を追記の移動に使わない
 		if msg.hwnd != self.canvas.handle {
 			return false;
 		}
-		// ドラッグ中は開始点からの移動量で候補を求める。
+		// ドラッグ中は開始点からの移動量で候補を求める
 		if let Some((start_x, start_y)) = self.drag {
-			// SAFETY: 同じ UI スレッドの捕捉先とシステムのドラッグしきい値を照会します。
+			// SAFETY: 同じ UI スレッドの捕捉先とシステムのドラッグしきい値を照会します
 			let (captured, cx, cy) = unsafe {
 				(
 					kb::GetCapture() == self.canvas.handle,
@@ -682,27 +682,27 @@ impl Panel {
 					wm::GetSystemMetrics(wm::SM_CYDRAG),
 				)
 			};
-			// 捕捉を失った後のマウス座標では位置を確定しない。
+			// 捕捉を失った後のマウス座標では位置を確定しない
 			if !captured {
 				self.stop_drag();
 				return false;
 			}
-			// 移動中の仮表示と解放時の確定で同じ移動量を使う。
+			// 移動中の仮表示と解放時の確定で同じ移動量を使う
 			if matches!(msg.message, wm::WM_MOUSEMOVE | wm::WM_LBUTTONUP) {
 				let dx = msg.lParam as i16 as i32 - start_x;
 				let dy = (msg.lParam >> 16) as i16 as i32 - start_y;
 				let moving = dx.abs() >= cx.max(1) || dy.abs() >= cy.max(1);
 				let area = bounds(&self.added[i]);
-				// 操作のぶれがしきい値内なら元の領域を保つ。
+				// 操作のぶれがしきい値内なら元の領域を保つ
 				let next = if moving {
 					self.canvas.shifted(area, dx as f32, dy as f32, true)
 				} else {
 					area
 				};
-				// 解放時に仮表示を消し、ドラッグ一回を一操作にまとめる。
+				// 解放時に仮表示を消し、ドラッグ一回を一操作にまとめる
 				if msg.message == wm::WM_LBUTTONUP {
 					self.stop_drag();
-					// 選択だけのクリックでは原稿を変更しない。
+					// 選択だけのクリックでは原稿を変更しない
 					if moving {
 						self.relocate(i, next);
 					}
@@ -713,7 +713,7 @@ impl Panel {
 			}
 			return matches!(msg.message, wm::WM_MOUSEWHEEL | wm::WM_KEYDOWN);
 		}
-		// ドラッグ中を除き、矢印キーで選択中の追記を用紙上で 1 ポイントずつ移動する。
+		// ドラッグ中を除き、矢印キーで選択中の追記を用紙上で 1 ポイントずつ移動する
 		if msg.message == wm::WM_KEYDOWN {
 			let (dx, dy) = match msg.wParam as u16 {
 				kb::VK_LEFT => (-1., 0.),
@@ -730,11 +730,11 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 用紙の指定点にある追加行または本文を選び、入力欄を重ねます。 */
+	/** 用紙の指定点にある追加行または本文を選び、入力欄を重ねます */
 	//------------------------------------------------------------------------------
 	fn edit_at(&mut self, pdf: &Browser, x: f32, y: f32) -> io::Result<()> {
 		let hit = |[l, t, r, b]: [f32; 4]| x >= l - 1. && x <= r + 1. && y >= t - 1. && y <= b + 1.;
-		// 新規配置を優先し、入力を確定するまでは下書きとして保持する。
+		// 新規配置を優先し、入力を確定するまでは下書きとして保持する
 		if self.placing {
 			self.adding(pdf, false);
 			let height = self
@@ -753,10 +753,10 @@ impl Panel {
 				text: String::new(),
 			};
 			self.draft = Some((None, a));
-		// 既存の追記は位置と書式を含めて再編集する。
+		// 既存の追記は位置と書式を含めて再編集する
 		} else if let Some(i) = self.added_at(x, y) {
 			self.draft = Some((Some(i), self.added[i].clone()));
-		// 追記に当たらない場合は、一覧に登録済みの同じページの本文から探す。
+		// 追記に当たらない場合は、一覧に登録済みの同じページの本文から探す
 		} else if let Some(i) = self.source.as_ref().and_then(|s| {
 			s.rows
 				.iter()
@@ -769,16 +769,16 @@ impl Panel {
 		} else {
 			return Ok(());
 		}
-		// 追記と既存本文が重なる場合も追記用の入力内容を表示する。
+		// 追記と既存本文が重なる場合も追記用の入力内容を表示する
 		if let Some((_, a)) = &self.draft {
 			set(self.children[1], &a.text);
 			self.inline = Some(bounds(a));
 		}
-		// 入力中は EDIT の枠だけを表示し、用紙上の短い選択枠は消します。
+		// 入力中は EDIT の枠だけを表示し、用紙上の短い選択枠は消します
 		self.canvas.highlight(None, false);
 		self.enable();
 		self.position()?;
-		// SAFETY: 同一スレッドで、表示済みの入力欄の全範囲を選びます。
+		// SAFETY: 同一スレッドで、表示済みの入力欄の全範囲を選びます
 		unsafe {
 			kb::SetFocus(self.children[1]);
 			wm::SendMessageW(self.children[1], 0x00b1, 0, -1);
@@ -787,7 +787,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで未配送の `msg` が本文欄の変換確定・取消キーなら真を返します。キーは消費しません。 */
+	/** UI スレッドで未配送の `msg` が本文欄の変換確定・取消キーなら真を返します。キーは消費しません */
 	//------------------------------------------------------------------------------
 	pub(super) fn ime_key(&self, msg: &wm::MSG) -> bool {
 		msg.message == wm::WM_KEYDOWN
@@ -797,40 +797,40 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで IME に渡すキーを除いた `msg` を処理し、`pdf` の編集で消費した場合に真を返します。 */
+	/** UI スレッドで IME に渡すキーを除いた `msg` を処理し、`pdf` の編集で消費した場合に真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn input_message(&mut self, pdf: &Browser, msg: &wm::MSG) -> io::Result<bool> {
-		// 非表示中や保存中には原稿と履歴の変更を受け付けない。
+		// 非表示中や保存中には原稿と履歴の変更を受け付けない
 		if !pdf.editing.get() || self.saving() {
 			return Ok(false);
 		}
-		// 他の画面のキー入力やマウス操作では編集内容を変えない。
+		// 他の画面のキー入力やマウス操作では編集内容を変えない
 		if !super::owns_input(pdf.frame.handle, msg.hwnd) {
 			return Ok(false);
 		}
-		// 倍率や書式に使ったキーを本文へ重複配送しない。
+		// 倍率や書式に使ったキーを本文へ重複配送しない
 		if self.viewport(msg)? {
 			return Ok(true);
 		}
-		// サイズ指定用コンボの内部にある EDIT もサイズ欄として扱う。
+		// サイズ指定用コンボの内部にある EDIT もサイズ欄として扱う
 		if msg.message == wm::WM_KEYDOWN
 			&& super::owns_input(self.size_box, msg.hwnd)
 			&& matches!(msg.wParam as u16, kb::VK_RETURN | kb::VK_ESCAPE)
 		{
 			self.typing_size = false;
-			// SAFETY: 開いた候補一覧を閉じてから適用または取消を行います。
+			// SAFETY: 開いた候補一覧を閉じてから適用または取消を行います
 			unsafe {
 				wm::SendMessageW(self.size_box, wm::CB_SHOWDROPDOWN, 0, 0);
 			}
-			// 手入力のポイント数は Enter でだけ検証して反映する。
+			// 手入力のポイント数は Enter でだけ検証して反映する
 			if msg.wParam == usize::from(kb::VK_RETURN) {
 				self.accept_size()?
 			} else {
 				self.show_size()
 			}
-			// SAFETY: 直接入力中ならその欄に、他の場合は用紙に戻します。
+			// SAFETY: 直接入力中ならその欄に、他の場合は用紙に戻します
 			unsafe {
-				// 直接入力中のフォーカスをサイズ欄に残さない。
+				// 直接入力中のフォーカスをサイズ欄に残さない
 				kb::SetFocus(if self.inline.is_some() {
 					self.children[1]
 				} else {
@@ -839,52 +839,52 @@ impl Panel {
 			}
 			return Ok(true);
 		}
-		// Ctrl+Y と Ctrl+Z は文字通知なら制御文字、キー通知なら仮想キーから履歴の方向を決める。
+		// Ctrl+Y と Ctrl+Z は文字通知なら制御文字、キー通知なら仮想キーから履歴の方向を決める
 		let key = match msg.message {
 			wm::WM_CHAR if matches!(msg.wParam, 25 | 26) => Some(msg.wParam == 25),
-			// Ctrl の組合せだけを履歴操作として受け付ける。
+			// Ctrl の組合せだけを履歴操作として受け付ける
 			wm::WM_KEYDOWN if matches!(msg.wParam, 89 | 90) && super::control_pressed() => {
 				Some(msg.wParam == 89)
 			}
 			_ => None,
 		};
-		// 文字通知とキー通知から共通の取り消し・やり直し処理へ進む。
+		// 文字通知とキー通知から共通の取り消し・やり直し処理へ進む
 		if let Some(redo) = key {
-			// 未確定の変換文字列は IME 側の編集を優先する。
+			// 未確定の変換文字列は IME 側の編集を優先する
 			if msg.hwnd == self.children[1] && crate::win32::rename::composing(msg.hwnd) {
 				return Ok(false);
 			}
 			self.history(pdf, redo)?;
 			return Ok(true);
 		}
-		// 選択した追記の移動を新規配置より先に処理する。
+		// 選択した追記の移動を新規配置より先に処理する
 		if self.move_input(msg) {
 			return Ok(true);
 		}
-		// 他の子をクリックしても用紙上の選択位置には使わない。
+		// 他の子をクリックしても用紙上の選択位置には使わない
 		if msg.hwnd == self.canvas.handle {
 			match msg.message {
 				wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK => {
 					self.deselect();
 					self.apply()?;
-					// SAFETY: 編集画面内の用紙にキーボード操作を移します。
+					// SAFETY: 編集画面内の用紙にキーボード操作を移します
 					unsafe {
 						kb::SetFocus(self.canvas.handle);
 					}
 					let (px, py) = (msg.lParam as i16 as i32, (msg.lParam >> 16) as i16 as i32);
-					// 用紙外のクリックは本文の位置に変換しない。
+					// 用紙外のクリックは本文の位置に変換しない
 					if let Some((x, y)) = self.canvas.point(px, py) {
-						// 追記の配置待ち、または既存行の再編集では入力欄を開く。
+						// 追記の配置待ち、または既存行の再編集では入力欄を開く
 						if self.placing || msg.message == wm::WM_LBUTTONDBLCLK {
 							self.edit_at(pdf, x, y)?;
-						// 通常の一回押下では追記を選び、移動の起点だけを記録する。
+						// 通常の一回押下では追記を選び、移動の起点だけを記録する
 						} else if let Some(i) = self.added_at(x, y) {
 							self.chosen = Some(i);
 							self.show_size();
 							self.drag = Some((px, py));
 							self.canvas.highlight(Some(bounds(&self.added[i])), false);
 							self.canvas.ghost(&self.added[i].text);
-							// SAFETY: この画面の用紙で押したボタンの解放を画面外でも受け取ります。
+							// SAFETY: この画面の用紙で押したボタンの解放を画面外でも受け取ります
 							unsafe {
 								kb::SetCapture(self.canvas.handle);
 							}
@@ -895,24 +895,24 @@ impl Panel {
 				_ => (),
 			}
 		}
-		// キーを離したときに確定や取消を重ねて行わない。
+		// キーを離したときに確定や取消を重ねて行わない
 		if msg.message == wm::WM_KEYDOWN {
-			// 追記の配置待ちだけを取り消して編集画面は残す。
+			// 追記の配置待ちだけを取り消して編集画面は残す
 			if self.placing && msg.wParam == usize::from(kb::VK_ESCAPE) {
 				self.adding(pdf, false);
 				return Ok(true);
 			}
-			// 本文欄以外の Esc は画面側の処理に任せる。
+			// 本文欄以外の Esc は画面側の処理に任せる
 			if msg.hwnd == self.children[1]
 				&& matches!(msg.wParam as u16, kb::VK_ESCAPE | kb::VK_RETURN)
 			{
-				// Enter では入力を確定し、Esc では反映前の行を復元する。
+				// Enter では入力を確定し、Esc では反映前の行を復元する
 				if msg.wParam == usize::from(kb::VK_RETURN) {
 					self.apply()?
 				} else {
 					self.restore()?
 				}
-				// SAFETY: フォーカスを親の所有する用紙へ戻します。
+				// SAFETY: フォーカスを親の所有する用紙へ戻します
 				unsafe {
 					kb::SetFocus(self.canvas.handle);
 				}
@@ -923,7 +923,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 親 frame に子を作り、編集開始まではボタン以外を非表示にします。 */
+	/** 親 frame に子を作り、編集開始まではボタン以外を非表示にします */
 	//------------------------------------------------------------------------------
 	pub(super) fn create(frame: &Frame, t: &Labels) -> io::Result<Self> {
 		let button = |label, id| frame::child(frame, w!("BUTTON"), label, wm::WS_TABSTOP, id);
@@ -973,9 +973,9 @@ impl Panel {
 			wm::WS_TABSTOP | wm::WS_VSCROLL | (wm::CBS_DROPDOWN | wm::CBS_AUTOHSCROLL) as u32,
 			SIZE,
 		)?;
-		// SAFETY: 文字列を同期呼び出し中にコンボへ複製し、入力長を制限します。
+		// SAFETY: 文字列を同期呼び出し中にコンボへ複製し、入力長を制限します
 		unsafe {
-			// ポイント数の選択番号と候補配列の添字を合わせる。
+			// ポイント数の選択番号と候補配列の添字を合わせる
 			for n in SIZES {
 				wm::SendMessageW(
 					size_box,
@@ -986,14 +986,14 @@ impl Panel {
 			}
 			wm::SendMessageW(size_box, wm::CB_LIMITTEXT, 8, 0);
 		}
-		// 初回は原本を表示するため編集専用の子を全て隠す。
+		// 初回は原本を表示するため編集専用の子を全て隠す
 		for h in children
 			.into_iter()
 			.chain(tools)
 			.chain(bar.controls)
 			.chain([canvas.handle, size_box, size_label])
 		{
-			// SAFETY: 親が保持する子だけを隠します。
+			// SAFETY: 親が保持する子だけを隠します
 			unsafe {
 				wm::ShowWindow(h, wm::SW_HIDE);
 			}
@@ -1033,7 +1033,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 親の幅と操作欄の上端から一覧と用紙を配置します。 */
+	/** 親の幅と操作欄の上端から一覧と用紙を配置します */
 	//------------------------------------------------------------------------------
 	pub(super) fn layout(&mut self, width: i32, height: i32, px: i32) -> io::Result<()> {
 		self.stop_drag();
@@ -1059,12 +1059,12 @@ impl Panel {
 			(available - 4 * size - label_width).clamp(1, 6 * px),
 			px * 18,
 		)?;
-		// 追記ボタンから次ページボタンまでを一列に収める。
+		// 追記ボタンから次ページボタンまでを一列に収める
 		for (i, h) in self.tools.iter().enumerate() {
 			place(
 				*h,
 				side + i as i32 * size,
-				// ページ番号の文字位置を両隣のボタン内の文字に合わせる。
+				// ページ番号の文字位置を両隣のボタン内の文字に合わせる
 				if i == 2 { px - 2 } else { px / 2 },
 				(size - 3).max(1),
 				line,
@@ -1078,7 +1078,7 @@ impl Panel {
 			(height - 6 * px).max(1),
 		)?;
 		self.position()?;
-		// 反映と取り消しより保存を広くし、一覧下の幅を三分割する。
+		// 反映と取り消しより保存を広くし、一覧下の幅を三分割する
 		for (h, x, len) in [(apply, 0, 3), (undo, 3, 3), (save, 6, 4)] {
 			place(h, px + x * w / 10, bottom, (len * w / 10 - 3).max(1), line)?;
 		}
@@ -1086,7 +1086,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 非同期操作の完了と編集内容に応じて操作可否を再設定します。 */
+	/** 非同期操作の完了と編集内容に応じて操作可否を再設定します */
 	//------------------------------------------------------------------------------
 	fn enable(&self) {
 		self.show_size();
@@ -1094,9 +1094,9 @@ impl Panel {
 		let idle = self.writer.is_none();
 		let editable = idle && (self.selected.is_some() || self.draft.is_some());
 		let pages = self.source.as_ref().map_or(&[][..], |s| s.pages.as_slice());
-		// SAFETY: 親と同じスレッドで子の有効状態のみ切り替えます。
+		// SAFETY: 親と同じスレッドで子の有効状態のみ切り替えます
 		unsafe {
-			// 保存の進行とページ境界に応じて各ボタンや入力欄を制限する。
+			// 保存の進行とページ境界に応じて各ボタンや入力欄を制限する
 			for (h, on) in [
 				(self.toggle, idle),
 				(list, idle && self.next > 0),
@@ -1122,7 +1122,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 表示対象の行が存在する間だけ元の本文または反映済みテキストを借ります。 */
+	/** 表示対象の行が存在する間だけ元の本文または反映済みテキストを借ります */
 	//------------------------------------------------------------------------------
 	fn value(&self, i: usize) -> &str {
 		self.changes.get(&i).map_or_else(
@@ -1132,11 +1132,11 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 一行の入力を取得します。終端は本文に含めません。 */
+	/** 一行の入力を取得します。終端は本文に含めません */
 	//------------------------------------------------------------------------------
 	fn input(&self) -> String {
 		let field = self.children[1];
-		// SAFETY: 同一スレッドの EDIT の現在長と終端の容量を用意します。
+		// SAFETY: 同一スレッドの EDIT の現在長と終端の容量を用意します
 		unsafe {
 			let mut buf = vec![0u16; wm::GetWindowTextLengthW(field) as usize + 1];
 			let size = wm::GetWindowTextW(field, buf.as_mut_ptr(), buf.len() as i32);
@@ -1145,17 +1145,17 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 変更を破棄する操作では入力中の未反映分も調べます。 */
+	/** 変更を破棄する操作では入力中の未反映分も調べます */
 	//------------------------------------------------------------------------------
 	pub(super) fn dirty(&self) -> bool {
 		self.changes != self.saved || self.saved_added != self.added || self.pending()
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで、追記の下書きか本文に未反映の文字・書式・サイズがあれば真を返します。入力は確定しません。 */
+	/** UI スレッドで、追記の下書きか本文に未反映の文字・書式・サイズがあれば真を返します。入力は確定しません */
 	//------------------------------------------------------------------------------
 	fn pending(&self) -> bool {
-		// 追記の再編集中は一覧の本文でなく、変更前の同じ追記と照合する。
+		// 追記の再編集中は一覧の本文でなく、変更前の同じ追記と照合する
 		if let Some((index, a)) = &self.draft {
 			a.text != self.input() || index.is_some_and(|i| self.added[i] != *a)
 		} else {
@@ -1166,28 +1166,28 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 実行中の保存は破棄せず UI ループで回収します。 */
+	/** 実行中の保存は破棄せず UI ループで回収します */
 	//------------------------------------------------------------------------------
 	pub(super) fn saving(&self) -> bool {
 		self.writer.is_some()
 	}
 
 	//------------------------------------------------------------------------------
-	/** 指定行の短い見出しを表示します。置換ではリスト上の位置を保ちます。 */
+	/** 指定行の短い見出しを表示します。置換ではリスト上の位置を保ちます */
 	//------------------------------------------------------------------------------
 	fn show_row(&self, i: usize, replace: bool) -> io::Result<()> {
 		let list = self.children[0];
 		let source = self.source.as_ref().ok_or(io::ErrorKind::InvalidData)?;
-		// 原本から変更済みの行を一覧で識別できるようにする。
+		// 原本から変更済みの行を一覧で識別できるようにする
 		let mark = if self.changes.contains_key(&i) {
 			"*"
 		} else {
 			""
 		};
 		let label = format!("{}   {mark}{:.180}", source.rows[i].page, self.value(i));
-		// SAFETY: LBS_SORT を付けず、同期呼び出し中だけ見出しのバッファを渡します。
+		// SAFETY: LBS_SORT を付けず、同期呼び出し中だけ見出しのバッファを渡します
 		unsafe {
-			// 元の見出しだけを取り除き、同じ位置へ挿入できるようにする。
+			// 元の見出しだけを取り除き、同じ位置へ挿入できるようにする
 			if replace {
 				wm::SendMessageW(list, wm::LB_DELETESTRING, i, 0);
 			}
@@ -1198,21 +1198,21 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 登録済みの行 `i` を一覧と用紙で選び、反映済みの変更を含む本文を入力欄に表示します。未登録の位置は無視します。 */
+	/** 登録済みの行 `i` を一覧と用紙で選び、反映済みの変更を含む本文を入力欄に表示します。未登録の位置は無視します */
 	//------------------------------------------------------------------------------
 	fn select(&mut self, i: usize) {
-		// 分割登録がまだ到達していない行には移動しない。
+		// 分割登録がまだ到達していない行には移動しない
 		if i >= self.next {
 			return;
 		}
-		// 現在の原稿に対応する用紙と選択範囲を先に同期する。
+		// 現在の原稿に対応する用紙と選択範囲を先に同期する
 		if let Some(source) = &self.source {
 			let (page, area) = (source.rows[i].page, self.row_area(i));
 			self.navigate(page);
 			self.canvas.highlight(area, true);
 		}
 		self.selected = Some(i);
-		// SAFETY: 追加済みの行を同期選択します。
+		// SAFETY: 追加済みの行を同期選択します
 		unsafe {
 			wm::SendMessageW(self.children[0], wm::LB_SETCURSEL, i, 0);
 		}
@@ -1221,24 +1221,24 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 一つの変更を戻し、反対方向の履歴に移します。選択位置も同じページへ戻します。 */
+	/** 一つの変更を戻し、反対方向の履歴に移します。選択位置も同じページへ戻します */
 	//------------------------------------------------------------------------------
 	fn history(&mut self, pdf: &Browser, redo: bool) -> io::Result<()> {
 		self.deselect();
 		self.adding(pdf, false);
-		// 未確定の入力は直前の履歴より先に取り消せるようにする。
+		// 未確定の入力は直前の履歴より先に取り消せるようにする
 		if self.pending() {
-			// 新しい入力を古いやり直し操作で上書きしない。
+			// 新しい入力を古いやり直し操作で上書きしない
 			if redo {
 				return Ok(());
 			}
 			self.apply()?;
-		// 変更していない入力欄は閉じるだけで以前の履歴を消費しない。
+		// 変更していない入力欄は閉じるだけで以前の履歴を消費しない
 		} else if self.draft.is_some() || self.inline.is_some() {
 			self.restore()?;
 			return Ok(());
 		}
-		// 操作方向に対応する履歴が尽きたら原稿を保持する。
+		// 操作方向に対応する履歴が尽きたら原稿を保持する
 		let Some(step) = (if redo {
 			self.redo.pop()
 		} else {
@@ -1247,7 +1247,7 @@ impl Panel {
 			return Ok(());
 		};
 		self.canvas.highlight(None, false);
-		// 直前の内容を復元すると同時に、今の内容へ戻すための操作を組み立てる。
+		// 直前の内容を復元すると同時に、今の内容へ戻すための操作を組み立てる
 		let inverse = match step {
 			Before::New(i) => Before::Deleted(i, self.added.remove(i)),
 			Before::Deleted(i, a) => {
@@ -1260,7 +1260,7 @@ impl Panel {
 				Before::Added(i, std::mem::replace(&mut self.added[i], a))
 			}
 			Before::Text(i, old) => {
-				// 変更済みの値に戻すか原本の値に戻すかで差分を復元する。
+				// 変更済みの値に戻すか原本の値に戻すかで差分を復元する
 				let value = if let Some(text) = old {
 					self.changes.insert(i, text)
 				} else {
@@ -1271,13 +1271,13 @@ impl Panel {
 				Before::Text(i, value)
 			}
 		};
-		// 逆操作を反対側の履歴に移して繰り返し往復できるようにする。
+		// 逆操作を反対側の履歴に移して繰り返し往復できるようにする
 		if redo {
 			self.undo.push(inverse)
 		} else {
 			self.redo.push(inverse)
 		}
-		// 復元した追記が選択された場合は所在ページと位置を明示する。
+		// 復元した追記が選択された場合は所在ページと位置を明示する
 		if let Some(i) = self.chosen {
 			self.navigate(self.added[i].page);
 			self.canvas.highlight(Some(bounds(&self.added[i])), true);
@@ -1290,7 +1290,7 @@ impl Panel {
 	//------------------------------------------------------------------------------
 	/**
 	 * UI スレッドで本文または追記の入力を確定します。文字や書式が変わった場合だけ履歴を更新します。
-	 * 既存の追記を空白だけにすると削除として記録します。表示更新に失敗しても反映済みの変更と履歴は残ります。
+	 * 既存の追記を空白だけにすると削除として記録します。表示更新に失敗しても反映済みの変更と履歴は残ります
 	 */
 	//------------------------------------------------------------------------------
 	#[expect(
@@ -1298,21 +1298,21 @@ impl Panel {
 		reason = "複数行の関数契約もタブで字下げするため"
 	)]
 	fn apply(&mut self) -> io::Result<()> {
-		// 追記の下書きは一覧の本文行と別に確定する。
+		// 追記の下書きは一覧の本文行と別に確定する
 		if let Some((index, mut a)) = self.draft.take() {
 			let text = self.input();
-			// 空白だけの追記を新しい行として記録しない。
+			// 空白だけの追記を新しい行として記録しない
 			if text.trim().is_empty() {
-				// 既存の追記が空になった場合は取り消せる削除として記録する。
+				// 既存の追記が空になった場合は取り消せる削除として記録する
 				if let Some(i) = index {
 					self.redo.clear();
 					self.undo.push(Before::Deleted(i, self.added.remove(i)));
 					self.canvas.update(false);
 				}
-			// 文字列が同じでも文字サイズや書式を変更した追記は反映する。
+			// 文字列が同じでも文字サイズや書式を変更した追記は反映する
 			} else if text != a.text || index.is_some_and(|i| self.added[i] != a) {
 				a.text = text;
-				// 既存の追記は更新前の内容を保存し、新規の場合は挿入位置を記録する。
+				// 既存の追記は更新前の内容を保存し、新規の場合は挿入位置を記録する
 				if let Some(i) = index {
 					self.redo.clear();
 					self.undo
@@ -1327,11 +1327,11 @@ impl Panel {
 			self.canvas.highlight(None, false);
 			return self.restore();
 		}
-		// 直接入力の終了後は同じ入力欄を一覧の下に戻す。
+		// 直接入力の終了後は同じ入力欄を一覧の下に戻す
 		if self.inline.take().is_some() {
 			self.position()?;
 		}
-		// 本文の選択がないときは入力欄の内容を原稿に適用しない。
+		// 本文の選択がないときは入力欄の内容を原稿に適用しない
 		let Some(i) = self.selected else {
 			return Ok(());
 		};
@@ -1341,7 +1341,7 @@ impl Panel {
 		let size = self.proposed.take().or_else(|| self.changes.get(&i)?.size);
 		let row = &self.source.as_ref().ok_or(io::ErrorKind::InvalidData)?.rows[i];
 		let size = size.filter(|n| row.baseline.is_some_and(|(_, em)| (em - n).abs() > 0.001));
-		// 原文と既定の書式に戻った行は差分から外す。
+		// 原文と既定の書式に戻った行は差分から外す
 		let change = if row.text == value && size.is_none() && style == Style::default() {
 			None
 		} else {
@@ -1352,11 +1352,11 @@ impl Panel {
 				color: style.color,
 			})
 		};
-		// 実質的に同じ内容の確定でやり直し履歴を消さない。
+		// 実質的に同じ内容の確定でやり直し履歴を消さない
 		if change.as_ref() == self.changes.get(&i) {
 			return Ok(());
 		}
-		// 原文への復帰でも変更前の値を取り消し用に保持する。
+		// 原文への復帰でも変更前の値を取り消し用に保持する
 		let old = if let Some(c) = change {
 			self.changes.insert(i, c)
 		} else {
@@ -1371,12 +1371,12 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで `pdf` の閲覧部と編集欄を切り替えます。読込開始や入力の確定に失敗した場合は切り替えません。 */
+	/** UI スレッドで `pdf` の閲覧部と編集欄を切り替えます。読込開始や入力の確定に失敗した場合は切り替えません */
 	//------------------------------------------------------------------------------
 	fn toggle_panel(&mut self, pdf: &Browser) -> io::Result<()> {
 		let t = pdf.labels;
 		let show = !pdf.editing.get();
-		// 読み込み中に再表示した場合は同じ要求を継続する。
+		// 読み込み中に再表示した場合は同じ要求を継続する
 		if show && self.source.is_none() && self.reader.is_none() {
 			let path = pdf.path.clone();
 			self.reader = Some(
@@ -1385,21 +1385,21 @@ impl Panel {
 					.spawn(move || document::load(&path))?,
 			);
 		}
-		// 閲覧へ戻るときに未反映の本文を確定できなければ編集画面を維持する。
+		// 閲覧へ戻るときに未反映の本文を確定できなければ編集画面を維持する
 		if !show {
 			self.apply()?;
 			self.adding(pdf, false);
 		}
-		// 子の表示変更中に閲覧側の通知が届いても同じ表示状態を参照させる。
+		// 子の表示変更中に閲覧側の通知が届いても同じ表示状態を参照させる
 		pdf.editing.set(show);
 		pdf.refresh();
-		// 同じ切替ボタンに次に実行できる操作名を表示する。
+		// 同じ切替ボタンに次に実行できる操作名を表示する
 		set(self.toggle, if show { t.pdf_done } else { t.pdf_edit });
-		// 閲覧中のメッセージは読込結果を反映したままにする。
+		// 閲覧中のメッセージは読込結果を反映したままにする
 		if show {
 			self.notice(pdf)
 		}
-		// 本文の一覧、用紙、書式欄をまとめて同じ表示状態に揃える。
+		// 本文の一覧、用紙、書式欄をまとめて同じ表示状態に揃える
 		for h in self
 			.children
 			.into_iter()
@@ -1407,9 +1407,9 @@ impl Panel {
 			.chain(self.bar.controls)
 			.chain([self.canvas.handle, self.size_label, self.size_box])
 		{
-			// SAFETY: 親の所有する編集欄だけを表示または非表示にします。
+			// SAFETY: 親の所有する編集欄だけを表示または非表示にします
 			unsafe {
-				// 表示に切り替えるだけで別の入力欄からフォーカスを奪わない。
+				// 表示に切り替えるだけで別の入力欄からフォーカスを奪わない
 				wm::ShowWindow(h, if show { wm::SW_SHOWNA } else { wm::SW_HIDE });
 			}
 		}
@@ -1418,17 +1418,17 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 編集対象がない場合は画像 PDF などの制限を明示します。 */
+	/** 編集対象がない場合は画像 PDF などの制限を明示します */
 	//------------------------------------------------------------------------------
 	fn notice(&self, pdf: &Browser) {
 		let t = pdf.labels;
-		// 読込中はまだ行がなくても空の原稿と案内しない。
+		// 読込中はまだ行がなくても空の原稿と案内しない
 		let text = if self.reader.is_some() {
 			t.loading
-		// 処理終了後に原稿を取得できていなければ読込失敗を知らせる。
+		// 処理終了後に原稿を取得できていなければ読込失敗を知らせる
 		} else if self.source.is_none() {
 			t.pdf_read_error
-		// 原稿が読めても編集対象の行が表示されていない場合を区別する。
+		// 原稿が読めても編集対象の行が表示されていない場合を区別する
 		} else if self.next == 0 {
 			t.pdf_empty
 		} else {
@@ -1438,7 +1438,7 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 原稿の読込が済み、前回の保存を回収していれば真を返します。 */
+	/** 原稿の読込が済み、前回の保存を回収していれば真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn can_save(&self) -> bool {
 		self.source.is_some() && !self.saving()
@@ -1447,7 +1447,7 @@ impl Panel {
 	//------------------------------------------------------------------------------
 	/**
 	 * UI スレッドで入力を確定し、`pdf` の編集結果を新規の `target` に出力する作業を開始します。
-	 * 開始できない場合も確定済みの変更は残ります。開始後の成否は `poll` で回収します。
+	 * 開始できない場合も確定済みの変更は残ります。開始後の成否は `poll` で回収します
 	 */
 	//------------------------------------------------------------------------------
 	#[expect(
@@ -1455,7 +1455,7 @@ impl Panel {
 		reason = "複数行の関数契約もタブで字下げするため"
 	)]
 	pub(super) fn save(&mut self, pdf: &Browser, target: PathBuf) -> io::Result<()> {
-		// 確定済みの宛先がある場合に限って選択解除と原稿への反映を行う。
+		// 確定済みの宛先がある場合に限って選択解除と原稿への反映を行う
 		let source = self.source.clone().ok_or(io::ErrorKind::InvalidData)?;
 		self.deselect();
 		self.apply()?;
@@ -1475,33 +1475,33 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** コントロールからの通知を受け取り、選択変更時には入力中の文字を保持します。 */
+	/** コントロールからの通知を受け取り、選択変更時には入力中の文字を保持します */
 	//------------------------------------------------------------------------------
 	pub(super) fn command(&mut self, pdf: &Browser, word: usize) -> io::Result<()> {
-		// 保存結果の回収までは保存した版と画面の内容を一致させる。
+		// 保存結果の回収までは保存した版と画面の内容を一致させる
 		if self.saving() {
 			return Ok(());
 		}
-		// 編集対象が切り替わる操作の前に移動中の追記を解除する。
+		// 編集対象が切り替わる操作の前に移動中の追記を解除する
 		if matches!(word, EDIT | ADD | APPLY | PREV | NEXT | UNDO) || word & 0xffff == LIST {
 			self.deselect();
 		}
-		// 閲覧中も利用できる編集開始ボタンを先に扱う。
+		// 閲覧中も利用できる編集開始ボタンを先に扱う
 		if word == EDIT {
 			return self.toggle_panel(pdf);
 		}
-		// 非表示にした子から遅れて届いた通知では原稿を変えない。
+		// 非表示にした子から遅れて届いた通知では原稿を変えない
 		if !pdf.editing.get() {
 			return Ok(());
 		}
-		// サイズ欄の候補選択と直接入力を異なる時点で確定する。
+		// サイズ欄の候補選択と直接入力を異なる時点で確定する
 		if word & 0xffff == SIZE {
 			match (word >> 16) as u32 {
 				wm::CBN_SELCHANGE => {
 					self.typing_size = false;
-					// SAFETY: 候補を並べた順序は固定で、未選択なら候補範囲外となります。
+					// SAFETY: 候補を並べた順序は固定で、未選択なら候補範囲外となります
 					let index = unsafe { wm::SendMessageW(self.size_box, wm::CB_GETCURSEL, 0, 0) };
-					// 候補の取得失敗や範囲外の番号では現在の文字高を保つ。
+					// 候補の取得失敗や範囲外の番号では現在の文字高を保つ
 					if let Some(size) = SIZES.get(index as usize) {
 						self.resize_text(f32::from(*size))?;
 					}
@@ -1515,7 +1515,7 @@ impl Panel {
 			}
 			return Ok(());
 		}
-		// ボタンは操作番号、コンボと行一覧は選択変更の通知番号も合わせて識別する。
+		// ボタンは操作番号、コンボと行一覧は選択変更の通知番号も合わせて識別する
 		match word {
 			format::OUT | format::IN | format::FIT => self.zoom(word)?,
 			format::BOLD => self.format(Style {
@@ -1529,9 +1529,9 @@ impl Panel {
 				})?
 			}
 			n if n == LIST | ((wm::LBN_SELCHANGE as usize) << 16) => {
-				// SAFETY: 同一 UI スレッドで一覧の現在位置を数値として取得します。
+				// SAFETY: 同一 UI スレッドで一覧の現在位置を数値として取得します
 				let i = unsafe { wm::SendMessageW(self.children[0], wm::LB_GETCURSEL, 0, 0) };
-				// 選択が存在する場合だけ現在の入力を確定して次の行に移る。
+				// 選択が存在する場合だけ現在の入力を確定して次の行に移る
 				if i >= 0 {
 					self.apply()?;
 					self.select(i as usize);
@@ -1548,13 +1548,13 @@ impl Panel {
 			PREV | NEXT => {
 				self.apply()?;
 				self.adding(pdf, false);
-				// 先頭で前ページを要求してもページ番号を桁あふれさせない。
+				// 先頭で前ページを要求してもページ番号を桁あふれさせない
 				let page = if word == PREV {
 					self.page.saturating_sub(1)
 				} else {
 					self.page + 1
 				};
-				// 用紙番号が読み込んだページの範囲にあるときだけ移動する。
+				// 用紙番号が読み込んだページの範囲にあるときだけ移動する
 				if page > 0
 					&& self
 						.source
@@ -1571,21 +1571,21 @@ impl Panel {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 完了済み作業だけを回収し、保存成功時は一覧更新用に保存先を返します。 */
+	/** 完了済み作業だけを回収し、保存成功時は一覧更新用に保存先を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn poll(&mut self, pdf: &Browser) -> io::Result<Option<PathBuf>> {
-		// SAFETY: 別の画面へ捕捉が移った場合に未確定の移動を破棄します。
+		// SAFETY: 別の画面へ捕捉が移った場合に未確定の移動を破棄します
 		if self.drag.is_some() && unsafe { kb::GetCapture() != self.canvas.handle } {
 			self.stop_drag();
 		}
-		// 完了済みの保存だけを一度回収し、成功した版を破棄確認の基準にする。
+		// 完了済みの保存だけを一度回収し、成功した版を破棄確認の基準にする
 		if let Some(job) = self.writer.take_if(|job| job.is_finished()) {
 			let result = job
 				.join()
 				.map_err(|_| io::ErrorKind::Other)
 				.and_then(|v| v.map_err(|e| e.kind()));
 			self.enable();
-			// 失敗時は変更を未保存のまま残し、別名で再試行できる競合を区別する。
+			// 失敗時は変更を未保存のまま残し、別名で再試行できる競合を区別する
 			match result {
 				Ok(path) => {
 					self.saved_added.clone_from(&self.added);
@@ -1597,12 +1597,12 @@ impl Panel {
 				Err(_) => set(pdf.status, pdf.labels.pdf_write_error),
 			}
 		}
-		// 読込終了を待たず、結果を受け取れる時点で用紙と一覧の準備を始める。
+		// 読込終了を待たず、結果を受け取れる時点で用紙と一覧の準備を始める
 		if let Some(job) = self.reader.take_if(|job| job.is_finished()) {
 			self.source = job.join().ok().and_then(Result::ok);
 			self.canvas.update(true);
 			self.page_info();
-			// 編集を閉じた後に到着した結果で原本の状態欄を上書きしない。
+			// 編集を閉じた後に到着した結果で原本の状態欄を上書きしない
 			if pdf.editing.get() {
 				self.notice(pdf)
 			}
@@ -1612,25 +1612,25 @@ impl Panel {
 			.as_ref()
 			.map_or(0, |s| s.rows.len().min(self.next + 512));
 		let first = self.next == 0;
-		// 表示の応答を保つため一回の更新で追加する行を最大 512 件に制限する。
+		// 表示の応答を保つため一回の更新で追加する行を最大 512 件に制限する
 		while self.next < end {
 			self.show_row(self.next, false)?;
 			self.next += 1;
 		}
-		// 最初の行を追加できたときだけ既定の選択を決める。
+		// 最初の行を追加できたときだけ既定の選択を決める
 		if first && self.next > 0 {
-			// 先頭ページに本文がない場合は勝手に後ろのページへ移動しない。
+			// 先頭ページに本文がない場合は勝手に後ろのページへ移動しない
 			if self.source.as_ref().is_some_and(|s| s.rows[0].page == 1) {
 				self.select(0);
 			} else {
 				self.enable();
 			}
-			// 最初の編集対象が表示された時点で空の原稿という案内を更新する。
+			// 最初の編集対象が表示された時点で空の原稿という案内を更新する
 			if pdf.editing.get() {
 				self.notice(pdf)
 			}
 		}
-		// 編集中で原稿が存在する間だけプレビューの結果を回収し、失敗を案内する。
+		// 編集中で原稿が存在する間だけプレビューの結果を回収し、失敗を案内する
 		if pdf.editing.get()
 			&& let Some(source) = &self.source
 			&& self
@@ -1645,7 +1645,7 @@ impl Panel {
 }
 
 //------------------------------------------------------------------------------
-/** 印刷と閉じる通知を除く本文編集のボタン・入力欄通知を識別します。 */
+/** 印刷と閉じる通知を除く本文編集のボタン・入力欄通知を識別します */
 //------------------------------------------------------------------------------
 pub(super) fn handles(word: usize) -> bool {
 	(EDIT..=format::COLOR).contains(&(word & 0xffff))

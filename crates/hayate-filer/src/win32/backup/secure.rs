@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: secure.rs
- * - 概要: 登録先と設定を一緒に認証付き暗号で保護します。
- * - バージョン: 01.00.00
+ * - 概要: 登録先と設定を一緒に認証付き暗号で保護します
+ * - バージョン: 01.00.01
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -36,21 +36,21 @@ const MAGIC: &[u8; 5] = b"HFBK\x02";
 const HEADER: usize = MAGIC.len() + 16 + aead::NONCE_LEN;
 pub(super) const LIMIT: usize = MAX * 2 + HEADER + 4 + aead::MAX_TAG_LEN;
 
-/// 終了時まで保持するのは復元先の Windows ユーザー用に保護し直したファイルだけです。
+/// 終了時まで保持するのは復元先の Windows ユーザー用に保護し直したファイルだけです
 pub(super) struct Remote {
-	/// 承認の取消時と確定後に一時ファイルを回収します。
+	/// 承認の取消時と確定後に一時ファイルを回収します
 	pub(super) stage: Stage,
-	/// アプリ側で決めた登録ファイルと資格情報フォルダの名前です。
+	/// アプリ側で決めた登録ファイルと資格情報フォルダの名前です
 	pub(super) names: Vec<PathBuf>,
 }
 
-/** 版2の識別子だけを確認します。内容の使用には認証成功が必要です。 */
+/** 版2の識別子だけを確認します。内容の使用には認証成功が必要です */
 pub(super) fn protected(bytes: &[u8]) -> bool {
 	bytes.starts_with(MAGIC)
 }
 
 /** 版2の固定長ヘッダからソルトと nonce を取り出し、今回だけの鍵を導出します。
- * 空のパスワードと未知の版を拒否し、作業用の鍵は戻る際に消去します。
+ * 空のパスワードと未知の版を拒否し、作業用の鍵は戻る際に消去します
  */
 fn key(header: &[u8], password: &str) -> io::Result<(aead::LessSafeKey, aead::Nonce)> {
 	if header.len() != HEADER || !protected(header) || password.is_empty() {
@@ -72,7 +72,7 @@ fn key(header: &[u8], password: &str) -> io::Result<(aead::LessSafeKey, aead::No
 	Ok((aead::LessSafeKey::new(key), nonce))
 }
 
-/** 通常版の圧縮データと登録情報を一括で暗号化します。失敗時は出力せず平文を消去します。 */
+/** 通常版の圧縮データと登録情報を一括で暗号化します。失敗時は出力せず平文を消去します */
 pub(super) fn seal(
 	settings: &[u8],
 	sites: &[u8],
@@ -101,7 +101,7 @@ pub(super) fn seal(
 	Ok(bytes)
 }
 
-/** ワーカーで全体を認証後にだけ項目を読みます。誤入力・破損時に既存の登録は変更しません。 */
+/** ワーカーで全体を認証後にだけ項目を読みます。誤入力・破損時に既存の登録は変更しません */
 pub(super) fn open(
 	base: &Path,
 	mut bytes: Zeroizing<Vec<u8>>,

@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: picker.rs
- * - 概要: サイト設定または秘密鍵の参照先を標準ダイアログで選びます。
- * - バージョン: 01.02.00
+ * - 概要: サイト設定または秘密鍵の参照先を標準ダイアログで選びます
+ * - バージョン: 01.02.01
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -24,7 +24,7 @@ use std::{ffi::OsString, io, os::windows::ffi::OsStringExt, path::PathBuf};
 use windows_sys::Win32::UI::Controls::Dialogs as dlg;
 
 //------------------------------------------------------------------------------
-/** UI スレッドでパスだけを受け取ります。取消は未選択、作成失敗はエラーとし既存の入力を保持します。 */
+/** UI スレッドでパスだけを受け取ります。取消は未選択、作成失敗はエラーとし既存の入力を保持します */
 //------------------------------------------------------------------------------
 pub(super) fn choose(dialog: &Dialog, id: usize) -> io::Result<Option<PathBuf>> {
 	select(
@@ -39,7 +39,7 @@ pub(super) fn choose(dialog: &Dialog, id: usize) -> io::Result<Option<PathBuf>> 
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで owner の用途 id に対応するファイルを選び、取消時は None を返します。ファイルは変更しません。 */
+/** UI スレッドで owner の用途 id に対応するファイルを選び、取消時は None を返します。ファイルは変更しません */
 //------------------------------------------------------------------------------
 pub(super) fn select(
 	owner: windows_sys::Win32::Foundation::HWND,
@@ -62,7 +62,7 @@ pub(super) fn select(
 		lpstrFilter: filter.as_ptr(),
 		lpstrFile: path.as_mut_ptr(),
 		nMaxFile: path.len() as u32,
-		// エクスポート時に限り省略された拡張子を ini で補う。
+		// エクスポート時に限り省略された拡張子を ini で補う
 		lpstrDefExt: if save {
 			extension.as_ptr()
 		} else {
@@ -73,7 +73,7 @@ pub(super) fn select(
 			| dlg::OFN_PATHMUSTEXIST
 			| dlg::OFN_HIDEREADONLY
 			| dlg::OFN_DONTADDTORECENT
-			// 保存には上書き確認を求め、読み込みには存在するファイルを指定させる。
+			// 保存には上書き確認を求め、読み込みには存在するファイルを指定させる
 			| if save {
 				dlg::OFN_OVERWRITEPROMPT
 			} else {
@@ -81,17 +81,17 @@ pub(super) fn select(
 			},
 		..Default::default()
 	};
-	// SAFETY: ダイアログに渡す終端付き配列と出力領域は同期呼び出し中に保持します。
+	// SAFETY: ダイアログに渡す終端付き配列と出力領域は同期呼び出し中に保持します
 	unsafe {
-		// 選択するファイルの用途に合わせて保存用と参照用のダイアログを使い分ける。
+		// 選択するファイルの用途に合わせて保存用と参照用のダイアログを使い分ける
 		let result = if save {
 			dlg::GetSaveFileNameW(&mut file)
 		} else {
 			dlg::GetOpenFileNameW(&mut file)
 		};
-		// 未確定の出力バッファをパスに使う前に終了理由を調べる。
+		// 未確定の出力バッファをパスに使う前に終了理由を調べる
 		if result == 0 {
-			// 拡張エラーがなければ利用者の取消として入力を維持する。
+			// 拡張エラーがなければ利用者の取消として入力を維持する
 			return if dlg::CommDlgExtendedError() == 0 {
 				Ok(None)
 			} else {
@@ -104,7 +104,7 @@ pub(super) fn select(
 		.position(|&u| u == 0)
 		.ok_or(io::ErrorKind::InvalidData)?;
 	let path = PathBuf::from(OsString::from_wide(&path[..n]));
-	// 登録情報を鍵ファイルや XML の名前で書き出さない。
+	// 登録情報を鍵ファイルや XML の名前で書き出さない
 	if save
 		&& !path
 			.extension()

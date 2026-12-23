@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: font.rs
- * - 概要: 差し替えに必要な字形と文字対応表を PDF に埋め込みます。
- * - バージョン: 01.01.01
+ * - 概要: 差し替えに必要な字形と文字対応表を PDF に埋め込みます
+ * - バージョン: 01.01.02
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -28,27 +28,27 @@ use std::{
 use subsetter::GlyphRemapper;
 use ttf_parser::{Face, Permissions};
 
-/// 元のフォントにない文字だけを収録する PDF 用フォントです。
+/// 元のフォントにない文字だけを収録する PDF 用フォントです
 pub(super) struct Font {
-	/// 各ページから参照するフォント辞書です。
+	/// 各ページから参照するフォント辞書です
 	pub(super) id: ObjectId,
-	/// 文字から PDF 内の二バイトの文字コードへの対応です。
+	/// 文字から PDF 内の二バイトの文字コードへの対応です
 	codes: BTreeMap<char, u16>,
 }
 
 //------------------------------------------------------------------------------
-/** 保存ワーカーで Windows の日本語フォントを選び、編集用の埋め込みと部分収録が可能な書体に限定します。 */
+/** 保存ワーカーで Windows の日本語フォントを選び、編集用の埋め込みと部分収録が可能な書体に限定します */
 //------------------------------------------------------------------------------
 fn system_font() -> io::Result<Vec<u8>> {
 	let dir =
 		PathBuf::from(std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?).join("Fonts");
-	// 候補順に日本語書体を調べ、埋め込み可能な最初のものを採用する。
+	// 候補順に日本語書体を調べ、埋め込み可能な最初のものを採用する
 	for name in ["msgothic.ttc", "YuGothR.ttc", "meiryo.ttc"] {
-		// 未導入または読取不能の候補は飛ばす。
+		// 未導入または読取不能の候補は飛ばす
 		let Ok(bytes) = fs::read(dir.join(name)) else {
 			continue;
 		};
-		// 編集用の埋め込みと必要な字形だけの取り出しを許す書体に限る。
+		// 編集用の埋め込みと必要な字形だけの取り出しを許す書体に限る
 		if let Ok(face) = Face::parse(&bytes, 0)
 			&& matches!(
 				face.permissions(),
@@ -64,17 +64,17 @@ fn system_font() -> io::Result<Vec<u8>> {
 }
 
 //------------------------------------------------------------------------------
-/** 検索・コピー用に文書内の文字コードと Unicode を対応させます。書き込み失敗時は未完成の表を破棄します。 */
+/** 検索・コピー用に文書内の文字コードと Unicode を対応させます。書き込み失敗時は未完成の表を破棄します */
 //------------------------------------------------------------------------------
 fn unicode(codes: &BTreeMap<char, u16>) -> io::Result<Vec<u8>> {
 	let mut cmap=b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /HayateUnicode def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n".to_vec();
-	// 一つの文字対応表を最大 100 件ずつに分けて記録する。
+	// 一つの文字対応表を最大 100 件ずつに分けて記録する
 	for chunk in codes.iter().collect::<Vec<_>>().chunks(100) {
 		writeln!(cmap, "{} beginbfchar", chunk.len())?;
-		// 各コードに元の Unicode 文字を割り当て、保存後の検索とコピーに備える。
+		// 各コードに元の Unicode 文字を割り当て、保存後の検索とコピーに備える
 		for &(ch, code) in chunk {
 			write!(cmap, "<{code:04X}> <")?;
-			// 補助文字もサロゲートペアの順に UTF-16 で出力する。
+			// 補助文字もサロゲートペアの順に UTF-16 で出力する
 			for unit in ch.encode_utf16(&mut [0; 2]) {
 				write!(cmap, "{unit:04X}")?;
 			}
@@ -88,7 +88,7 @@ fn unicode(codes: &BTreeMap<char, u16>) -> io::Result<Vec<u8>> {
 
 impl Font {
 	//------------------------------------------------------------------------------
-	/** 保存中の doc に必要な文字 chars のみを埋め込みます。字形欠落時はエラーを返し、作業文書を破棄します。 */
+	/** 保存中の doc に必要な文字 chars のみを埋め込みます。字形欠落時はエラーを返し、作業文書を破棄します */
 	//------------------------------------------------------------------------------
 	pub(super) fn build(doc: &mut Document, chars: impl Iterator<Item = char>) -> io::Result<Self> {
 		let data = system_font()?;
@@ -100,9 +100,9 @@ impl Font {
 		let mut glyphs = GlyphRemapper::new();
 		let mut map = vec![0; 2];
 		let mut widths = Vec::<Object>::new();
-		// 使用する全ての文字について字形と文字幅を集める。
+		// 使用する全ての文字について字形と文字幅を集める
 		for ch in chars {
-			// 同じ文字には先に割り当てたコードを再利用する。
+			// 同じ文字には先に割り当てたコードを再利用する
 			if codes.contains_key(&ch) {
 				continue;
 			}
@@ -149,11 +149,11 @@ impl Font {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 埋め込み済みのコードだけを使い、未登録文字を含む場合は保存を失敗させます。 */
+	/** 埋め込み済みのコードだけを使い、未登録文字を含む場合は保存を失敗させます */
 	//------------------------------------------------------------------------------
 	pub(super) fn encode(&self, text: &str) -> io::Result<Vec<u8>> {
 		let mut bytes = Vec::new();
-		// 表示文字の順に埋め込み書体のコードを並べる。
+		// 表示文字の順に埋め込み書体のコードを並べる
 		for ch in text.chars() {
 			bytes.extend_from_slice(
 				&self

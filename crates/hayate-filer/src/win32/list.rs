@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: list.rs
- * - 概要: Win32 のファイル一覧に列と表示行を設定します。
- * - バージョン: 01.18.01
+ * - 概要: Win32 のファイル一覧に列と表示行を設定します
+ * - バージョン: 01.18.02
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -45,17 +45,17 @@ use crate::listing::Entry;
 use crate::settings::Language;
 use windows_sys::Win32::UI::Controls as cc;
 
-// 詳細表示で使用する各列のインデックス。
+// 詳細表示で使用する各列のインデックス
 const NAME_COLUMN: usize = 0;
 const SIZE_COLUMN: usize = 1;
 const TYPE_COLUMN: usize = 2;
 const MODIFIED_COLUMN: usize = 3;
 
-// ペインの幅に応じて調整する名前列の最小幅と最大幅（ピクセル）。
+// ペインの幅に応じて調整する名前列の最小幅と最大幅（ピクセル）
 const MIN_NAME_WIDTH_PX: i32 = 150;
 const MAX_NAME_WIDTH_PX: i32 = 320;
 
-// 名前、サイズ、種類、更新日時の列の初期幅（ピクセル）と配置。
+// 名前、サイズ、種類、更新日時の列の初期幅（ピクセル）と配置
 const COLUMN_LAYOUT: [(i32, LVCOLUMNW_FORMAT); 4] = [
 	(MAX_NAME_WIDTH_PX, LVCFMT_LEFT),
 	(90, LVCFMT_RIGHT),
@@ -63,33 +63,33 @@ const COLUMN_LAYOUT: [(i32, LVCOLUMNW_FORMAT); 4] = [
 	(146, LVCFMT_LEFT),
 ];
 
-// 呼び出し元が装着する小アイコンのイメージリスト内のインデックス。
+// 呼び出し元が装着する小アイコンのイメージリスト内のインデックス
 const DIRECTORY_IMAGE: i32 = 0;
 const FILE_IMAGE: i32 = 1;
 
 //------------------------------------------------------------------------------
 /**
  * 名前、サイズ、項目の種類、更新日時の列を作成します。
- * 行全体の選択表示とダブルバッファを有効にします。
+ * 行全体の選択表示とダブルバッファを有効にします
  *
  * # Arguments
  *
- * - `list`: 呼び出し元が所有する、作成直後の詳細表示用リストビュー。
- * - `language`: 作成する列見出しの言語。
+ * - `list`: 呼び出し元が所有する、作成直後の詳細表示用リストビュー
+ * - `language`: 作成する列見出しの言語
  *
  * # Returns
  *
- * 全列を作成すると `Ok(())` を返します。
+ * 全列を作成すると `Ok(())` を返します
  *
  * # Errors
  *
  * 列を作成できない場合はエラーを返します。途中まで作成した列は残るため、
- * 呼び出し元が一覧を破棄して初期化をやり直します。
+ * 呼び出し元が一覧を破棄して初期化をやり直します
  */
 //------------------------------------------------------------------------------
 pub(super) fn init(list: HWND, language: Language) -> io::Result<()> {
 	let styles = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
-	// SAFETY: 所有スレッド上の有効なリストビューに、数値のスタイルだけを同期送信する。
+	// SAFETY: 所有スレッド上の有効なリストビューに、数値のスタイルだけを同期送信する
 	unsafe {
 		SendMessageW(
 			list,
@@ -99,7 +99,7 @@ pub(super) fn init(list: HWND, language: Language) -> io::Result<()> {
 		)
 	};
 
-	// 詳細表示の先頭から定義順に列を作成する。
+	// 詳細表示の先頭から定義順に列を作成する
 	for (index, (caption, (width, format))) in headings(language)
 		.into_iter()
 		.zip(COLUMN_LAYOUT)
@@ -113,10 +113,10 @@ pub(super) fn init(list: HWND, language: Language) -> io::Result<()> {
 			pszText: caption.as_mut_ptr(),
 			..Default::default()
 		};
-		// SAFETY: 一覧と NUL 終端の列名は同期呼び出し中に有効で、一覧が文字列を複製する。
+		// SAFETY: 一覧と NUL 終端の列名は同期呼び出し中に有効で、一覧が文字列を複製する
 		let inserted =
 			unsafe { SendMessageW(list, LVM_INSERTCOLUMNW, index, &raw const column as isize) };
-		// 列が欠けた一覧を使用させず、呼び出し元に破棄を委ねる。
+		// 列が欠けた一覧を使用させず、呼び出し元に破棄を委ねる
 		if inserted < 0 {
 			return Err(io::Error::other("ファイル一覧の列を作成できませんでした。"));
 		}
@@ -126,19 +126,19 @@ pub(super) fn init(list: HWND, language: Language) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * 詳細表示用の `list` の列見出しを `language` の表示に切り替えます。
+ * 詳細表示用の `list` の列見出しを `language` の表示に切り替えます
  *
  * # Returns
  *
- * 全見出しの変更に成功した場合は `Ok(())` を返します。列の幅と行の状態を保持します。
+ * 全見出しの変更に成功した場合は `Ok(())` を返します。列の幅と行の状態を保持します
  *
  * # Errors
  *
- * 見出し変更が拒否された場合にエラーを返します。それまでに変更した見出しは残ります。
+ * 見出し変更が拒否された場合にエラーを返します。それまでに変更した見出しは残ります
  */
 //------------------------------------------------------------------------------
 pub(super) fn translate(list: HWND, language: Language) -> io::Result<()> {
-	// 列の順で見出しだけを設定し、ユーザーによる列幅の変更を保持する。
+	// 列の順で見出しだけを設定し、ユーザーによる列幅の変更を保持する
 	for (index, caption) in headings(language).into_iter().enumerate() {
 		let mut caption = wide(caption);
 		let column = LVCOLUMNW {
@@ -146,10 +146,10 @@ pub(super) fn translate(list: HWND, language: Language) -> io::Result<()> {
 			pszText: caption.as_mut_ptr(),
 			..Default::default()
 		};
-		// SAFETY: 有効な一覧を所有するスレッドで、構造体と NUL 終端文字列を同期的に借用させる。
+		// SAFETY: 有効な一覧を所有するスレッドで、構造体と NUL 終端文字列を同期的に借用させる
 		let changed =
 			unsafe { SendMessageW(list, LVM_SETCOLUMNW, index, &raw const column as isize) };
-		// 変更に失敗した見出し以降の更新を中止する。
+		// 変更に失敗した見出し以降の更新を中止する
 		if changed == 0 {
 			return Err(io::Error::other(
 				"ファイル一覧の列見出しを変更できませんでした。",
@@ -160,7 +160,7 @@ pub(super) fn translate(list: HWND, language: Language) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** `language` の列見出しを詳細表示の列番号順で返します。 */
+/** `language` の列見出しを詳細表示の列番号順で返します */
 //------------------------------------------------------------------------------
 fn headings(language: Language) -> [&'static str; 4] {
 	let labels = language.labels();
@@ -169,35 +169,35 @@ fn headings(language: Language) -> [&'static str; 4] {
 
 //------------------------------------------------------------------------------
 /**
- * 仮想一覧の参照先を、設定上限まで列挙した結果へ入れ替えます。
+ * 仮想一覧の参照先を、設定上限まで列挙した結果へ入れ替えます
  *
  * # Arguments
  *
- * - `pane`: 一覧と列挙結果、およびこのペインの表示順。
- * - `language`: 項目の種類を表示する言語。
+ * - `pane`: 一覧と列挙結果、およびこのペインの表示順
+ * - `language`: 項目の種類を表示する言語
  *
  * # Returns
  *
- * 入れ替えに成功すると `Ok(())` を返します。空の入力は行を消去します。
+ * 入れ替えに成功すると `Ok(())` を返します。空の入力は行を消去します
  *
  * # Errors
  *
- * 件数の変更に失敗するとエラーを返します。表示中の一覧は結果にかかわらず再描画を再開します。
+ * 件数の変更に失敗するとエラーを返します。表示中の一覧は結果にかかわらず再描画を再開します
  */
 //------------------------------------------------------------------------------
 pub(super) fn fill(pane: &Pane, language: Language) -> io::Result<()> {
 	let list = pane.list;
-	// SAFETY: list は呼び出し元の所有スレッド上で有効なウィンドウハンドル。
+	// SAFETY: list は呼び出し元の所有スレッド上で有効なウィンドウハンドル
 	let visible = unsafe { IsWindowVisible(list) } != 0;
-	// 非表示のペインは表示状態を変えないよう、表示中の一覧だけ再描画を止める。
+	// 非表示のペインは表示状態を変えないよう、表示中の一覧だけ再描画を止める
 	if visible {
-		// SAFETY: 有効な一覧へポインターを含まない同期メッセージを送る。
+		// SAFETY: 有効な一覧へポインターを含まない同期メッセージを送る
 		unsafe { SendMessageW(list, WM_SETREDRAW, 0, 0) };
 	}
 	let result = replace_rows(pane, language).and_then(|_| mark_sort(pane));
-	// 再描画を止めた一覧は失敗した場合も復帰させる。
+	// 再描画を止めた一覧は失敗した場合も復帰させる
 	if visible {
-		// SAFETY: list は有効であり、NULL は一覧全体の再描画を指定する。
+		// SAFETY: list は有効であり、NULL は一覧全体の再描画を指定する
 		let scheduled = unsafe {
 			SendMessageW(list, WM_SETREDRAW, 1, 0);
 			RedrawWindow(
@@ -207,7 +207,7 @@ pub(super) fn fill(pane: &Pane, language: Language) -> io::Result<()> {
 				RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN,
 			)
 		};
-		// 行更新の障害を優先し、行更新が成功した場合は再描画の障害を返す。
+		// 行更新の障害を優先し、行更新が成功した場合は再描画の障害を返す
 		if scheduled == 0 && result.is_ok() {
 			return Err(io::Error::other("ファイル一覧を再描画できませんでした。"));
 		}
@@ -215,41 +215,41 @@ pub(super) fn fill(pane: &Pane, language: Language) -> io::Result<()> {
 	result
 }
 
-/// 画面全体を借用せずに同期描画に応答するための読み取り専用データです。
+/// 画面全体を借用せずに同期描画に応答するための読み取り専用データです
 struct Rows {
-	/// 表示中の画像を照合する一覧の世代。
+	/// 表示中の画像を照合する一覧の世代
 	key: super::Key,
-	/// コントロールの所有スレッドでだけ比較するハンドルです。
+	/// コントロールの所有スレッドでだけ比較するハンドルです
 	list: HWND,
-	/// ワーカーが取得した項目をペインと共有します。
+	/// ワーカーが取得した項目をペインと共有します
 	entries: Rc<Vec<Entry>>,
-	/// 表示位置から列挙位置への対応です。
+	/// 表示位置から列挙位置への対応です
 	order: Rc<Vec<usize>>,
-	/// 列の表示に使用する言語です。
+	/// 列の表示に使用する言語です
 	language: Language,
 }
 
 thread_local! {
-	/// UI スレッドに属する最大三面。画面破棄後はスレッド終了時に解放されます。
+	/// UI スレッドに属する最大三面。画面破棄後はスレッド終了時に解放されます
 	static ROWS: std::cell::RefCell<[Option<Rows>; 3]> = const { std::cell::RefCell::new([None,None,None]) };
 }
 
 //------------------------------------------------------------------------------
-/** pane の旧選択を解除し、仮想一覧の表示順と言語を切り替えます。件数設定に失敗したら画面更新を中止します。 */
+/** pane の旧選択を解除し、仮想一覧の表示順と言語を切り替えます。件数設定に失敗したら画面更新を中止します */
 //------------------------------------------------------------------------------
 fn replace_rows(pane: &Pane, language: Language) -> io::Result<()> {
 	let list = pane.list;
 	// SAFETY: 同一スレッドの仮想一覧の件数だけを変更し、選択とフォーカスをリセットする
 	super::frame::check(unsafe { SendMessageW(list, cc::LVM_SETITEMCOUNT, 0, 0) } as i32)?;
 	register(pane, language);
-	// SAFETY: 仮想一覧へ登録済みの行数だけを同期送信する。
+	// SAFETY: 仮想一覧へ登録済みの行数だけを同期送信する
 	super::frame::check(
 		unsafe { SendMessageW(list, cc::LVM_SETITEMCOUNT, pane.order.len(), 0) } as i32,
 	)
 }
 
 //------------------------------------------------------------------------------
-/** 表示通知が参照する行情報を UI スレッド内で置き換えます。 */
+/** 表示通知が参照する行情報を UI スレッド内で置き換えます */
 //------------------------------------------------------------------------------
 fn register(pane: &Pane, language: Language) {
 	let list = pane.list;
@@ -266,12 +266,12 @@ fn register(pane: &Pane, language: Language) {
 
 //------------------------------------------------------------------------------
 /**
- * 一覧から要求されたセルの文字列と画像を info に設定します。範囲外は無視します。
+ * 一覧から要求されたセルの文字列と画像を info に設定します。範囲外は無視します
  *
  * # Safety
  *
  * UI スレッドの LVN_GETDISPINFOW 通知中だけ呼び出し、文字列要求時の出力先は
- * cchTextMax 個の UTF-16 コード単位を書き込める領域でなければなりません。
+ * cchTextMax 個の UTF-16 コード単位を書き込める領域でなければなりません
  */
 //------------------------------------------------------------------------------
 pub(super) unsafe fn display(info: &mut cc::NMLVDISPINFOW) {
@@ -336,26 +336,26 @@ pub(super) unsafe fn display(info: &mut cc::NMLVDISPINFOW) {
 
 //------------------------------------------------------------------------------
 /**
- * 他の列と縦スクロールバーの幅を確保し、名前列に残りの幅を割り当てます。
+ * 他の列と縦スクロールバーの幅を確保し、名前列に残りの幅を割り当てます
  *
  * # Arguments
  *
- * - `list`: 初期化済みの詳細表示用リストビュー。
- * - `width`: 一覧ウィンドウに割り当てた幅（ピクセル）。
- * - `px`: 指定した文字高（ピクセル）。
+ * - `list`: 初期化済みの詳細表示用リストビュー
+ * - `width`: 一覧ウィンドウに割り当てた幅（ピクセル）
+ * - `px`: 指定した文字高（ピクセル）
  *
  * # Errors
  *
- * 見出しの再描画を予約できなければエラーを返し、一覧の内容は維持します。
+ * 見出しの再描画を予約できなければエラーを返し、一覧の内容は維持します
  *
  * # Notes
  *
  * サイズ、項目の種類、更新日時の列幅は現在の設定を使用します。
- * 名前列は 9 pt 換算で 150～320 ピクセルで調整し、領域からはみ出す部分は水平スクロールで表示できます。
+ * 名前列は 9 pt 換算で 150～320 ピクセルで調整し、領域からはみ出す部分は水平スクロールで表示できます
  */
 //------------------------------------------------------------------------------
 pub(super) fn resize(list: HWND, width: i32, px: i32) -> io::Result<()> {
-	// SAFETY: 一覧と既存列は有効。各メッセージにはデータポインターを渡さない。
+	// SAFETY: 一覧と既存列は有効。各メッセージにはデータポインターを渡さない
 	unsafe {
 		let size = SendMessageW(list, LVM_GETCOLUMNWIDTH, SIZE_COLUMN, 0) as i32;
 		let kind = SendMessageW(list, LVM_GETCOLUMNWIDTH, TYPE_COLUMN, 0) as i32;
@@ -388,25 +388,25 @@ pub(super) fn resize(list: HWND, width: i32, px: i32) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * 単一選択リストビューで現在選択されている行を調べます。
+ * 単一選択リストビューで現在選択されている行を調べます
  *
  * # Arguments
  *
- * - `list`: 初期化済みの単一選択リストビュー。
+ * - `list`: 初期化済みの単一選択リストビュー
  *
  * # Returns
  *
- * 選択中の行の 0 始まりの番号を返します。選択がなければ `None` を返します。
+ * 選択中の行の 0 始まりの番号を返します。選択がなければ `None` を返します
  */
 //------------------------------------------------------------------------------
 fn selected(list: HWND) -> Option<usize> {
-	// SAFETY: 有効な一覧に検索開始位置 -1 と選択フラグだけを同期送信する。
+	// SAFETY: 有効な一覧に検索開始位置 -1 と選択フラグだけを同期送信する
 	let index = unsafe { SendMessageW(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize) };
 	usize::try_from(index).ok()
 }
 
 //------------------------------------------------------------------------------
-/** 初期化時と文字高 px の変更時だけ一覧の列幅を調整し、通常の再配置では利用者の調整を残します。 */
+/** 初期化時と文字高 px の変更時だけ一覧の列幅を調整し、通常の再配置では利用者の調整を残します */
 //------------------------------------------------------------------------------
 pub(super) fn scale_columns(list: HWND, px: i32) {
 	// 可変幅の名前列を除いて各列を文字寸法に合わせる
@@ -419,7 +419,7 @@ pub(super) fn scale_columns(list: HWND, px: i32) {
 }
 
 //------------------------------------------------------------------------------
-/** 選択した表示行と元の列挙位置を返します。選択がない場合や不正な行は None とします。 */
+/** 選択した表示行と元の列挙位置を返します。選択がない場合や不正な行は None とします */
 //------------------------------------------------------------------------------
 pub(super) fn selected_entry(pane: &Pane) -> Option<(usize, usize)> {
 	let row = selected(pane.list)?;
@@ -427,7 +427,7 @@ pub(super) fn selected_entry(pane: &Pane) -> Option<(usize, usize)> {
 }
 
 //------------------------------------------------------------------------------
-/** 列挙直後の名前順の行へペインの並べ替えを適用します。描画失敗時は呼び出し元で画面を閉じます。 */
+/** 列挙直後の名前順の行へペインの並べ替えを適用します。描画失敗時は呼び出し元で画面を閉じます */
 //------------------------------------------------------------------------------
 pub(super) fn refresh(pane: &mut Pane, language: Language) -> io::Result<()> {
 	// 列挙結果はすでに名前の昇順なので、初期表示では比較を省略する
@@ -443,7 +443,7 @@ pub(super) fn refresh(pane: &mut Pane, language: Language) -> io::Result<()> {
 /**
  * UI スレッドで folder を表示する各ペインの old を new に置き換えます。
  * 行の件数、順序、選択、スクロール位置は保持します。削除済みや移動済みの行には触れません。
- * 既に進行している別操作の列挙だけは旧名の結果が届かないよう再予約します。
+ * 既に進行している別操作の列挙だけは旧名の結果が届かないよう再予約します
  */
 //------------------------------------------------------------------------------
 pub(super) fn renamed(
@@ -456,7 +456,7 @@ pub(super) fn renamed(
 }
 
 //------------------------------------------------------------------------------
-/** 同時に確定した変更を一覧に反映します。先に全行の旧名を照合し、選択・表示位置・アドレス入力を保持します。 */
+/** 同時に確定した変更を一覧に反映します。先に全行の旧名を照合し、選択・表示位置・アドレス入力を保持します */
 //------------------------------------------------------------------------------
 pub(super) fn renamed_many(
 	ui: &mut super::Screen,
@@ -501,7 +501,7 @@ pub(super) fn renamed_many(
 			super::file_icons::forget(pane.key, index);
 		}
 		register(pane, ui.layout.language);
-		// SAFETY: 再登録した同一一覧の変更範囲のみを無効化し、仮想一覧が可視行を描画する。
+		// SAFETY: 再登録した同一一覧の変更範囲のみを無効化し、仮想一覧が可視行を描画する
 		unsafe {
 			SendMessageW(
 				pane.list,
@@ -519,14 +519,14 @@ pub(super) fn renamed_many(
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで選択中の全項目を、表示順に元の列挙位置で返します。 */
+/** UI スレッドで選択中の全項目を、表示順に元の列挙位置で返します */
 //------------------------------------------------------------------------------
 pub(super) fn selected_indices(pane: &Pane) -> Vec<usize> {
 	let mut indices = Vec::new();
 	let mut row = usize::MAX;
 	// 最後の選択行に達するまで列挙位置を集める
 	loop {
-		// SAFETY: 自スレッドの一覧の次の選択位置だけを同期照会する。
+		// SAFETY: 自スレッドの一覧の次の選択位置だけを同期照会する
 		row = unsafe { SendMessageW(pane.list, LVM_GETNEXTITEM, row, LVNI_SELECTED as isize) }
 			as usize;
 		// 選択の終端や失効した行で探索を終える
@@ -539,15 +539,15 @@ pub(super) fn selected_indices(pane: &Pane) -> Vec<usize> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで column を並べ替え、末尾表示の予約を解除して選択を復元します。失敗時もファイルには触れません。 */
+/** UI スレッドで column を並べ替え、末尾表示の予約を解除して選択を復元します。失敗時もファイルには触れません */
 //------------------------------------------------------------------------------
 pub(super) fn sort_by_column(pane: &mut Pane, column: usize, language: Language) -> io::Result<()> {
 	let selected = selected_indices(pane);
 	pane.copies = None;
 	pane.sort.click(column);
-	// 削除済みの列挙位置は並べ替えても表示対象に戻さない。
+	// 削除済みの列挙位置は並べ替えても表示対象に戻さない
 	if pane.order.len() == pane.entries.len() {
-		// 改名済みの列挙位置は現在の名前順とは限らない。
+		// 改名済みの列挙位置は現在の名前順とは限らない
 		pane.order = pane.sort.order(&pane.entries).into();
 		fill(pane, language)?;
 	} else {
@@ -598,7 +598,7 @@ pub(super) fn sort_by_column(pane: &mut Pane, column: usize, language: Language)
 }
 
 //------------------------------------------------------------------------------
-/** ペインの並べ替え方向を見出しの矢印で示します。書式を取得できない場合は既存の配置を維持して失敗を返します。 */
+/** ペインの並べ替え方向を見出しの矢印で示します。書式を取得できない場合は既存の配置を維持して失敗を返します */
 //------------------------------------------------------------------------------
 fn mark_sort(pane: &Pane) -> io::Result<()> {
 	// SAFETY: 一覧が所有するヘッダーへ同期送信し、各書式の読み書き中は構造体を保持する
@@ -641,39 +641,39 @@ fn mark_sort(pane: &Pane) -> io::Result<()> {
 	Ok(())
 }
 
-/// 削除後の表示順に写した先頭行とカーソルの位置です。
+/// 削除後の表示順に写した先頭行とカーソルの位置です
 struct DeletePosition {
-	/// 旧先頭行より上で残った件数です。
+	/// 旧先頭行より上で残った件数です
 	top: usize,
-	/// 削除したフォーカス行または選択行より上で残った件数です。
+	/// 削除したフォーカス行または選択行より上で残った件数です
 	cursor: Option<usize>,
 }
 
-/// 一覧の更新後に見せる位置です。フォーカスと選択は個別に復元します。
+/// 一覧の更新後に見せる位置です。フォーカスと選択は個別に復元します
 enum Position {
-	/// 手動更新時は単一選択が見える範囲で先頭項目を保ちます。
+	/// 手動更新時は単一選択が見える範囲で先頭項目を保ちます
 	Reveal,
-	/// 残っている先頭項目を同じ位置に保ちます。
+	/// 残っている先頭項目を同じ位置に保ちます
 	Keep,
-	/// 追加した項目の最後の行まで移動します。
+	/// 追加した項目の最後の行まで移動します
 	Bottom,
-	/// 書庫作成とシェルの出力名が不明なときは選択を保ったまま末尾を表示します。
+	/// 書庫作成とシェルの出力名が不明なときは選択を保ったまま末尾を表示します
 	ScrollOnly,
-	/// 削除で詰めた行の位置を使います。
+	/// 削除で詰めた行の位置を使います
 	Deleted(DeletePosition),
 }
 
 //------------------------------------------------------------------------------
 /**
  * UI スレッドで pane 固有の表示位置と選択を取得し、削除後の行順と復元位置を返します。
- * is_removed は元の列挙位置を受け取ります。表示中の一覧は変更しません。
+ * is_removed は元の列挙位置を受け取ります。表示中の一覧は変更しません
  */
 //------------------------------------------------------------------------------
 fn remaining_rows(
 	pane: &Pane,
 	is_removed: impl FnMut(usize) -> bool,
 ) -> (Vec<usize>, DeletePosition) {
-	// SAFETY: UI スレッドで所有する一覧の先頭行とフォーカス行を同期取得する。
+	// SAFETY: UI スレッドで所有する一覧の先頭行とフォーカス行を同期取得する
 	let (top, focus) = unsafe {
 		(
 			SendMessageW(pane.list, cc::LVM_GETTOPINDEX, 0, 0).max(0) as usize,
@@ -693,7 +693,7 @@ fn remaining_rows(
 /**
  * 旧表示順 order から is_removed が真となる列挙位置を除き、表示先頭 top とカーソルを詰めます。
  * 消えたフォーカス行 focus を優先し、残る場合や未設定時は最初の選択行 selection の削除を追跡します。
- * 対象行が消えていなければカーソル位置は指定しません。
+ * 対象行が消えていなければカーソル位置は指定しません
  */
 //------------------------------------------------------------------------------
 fn compact_rows(
@@ -705,18 +705,18 @@ fn compact_rows(
 ) -> (Vec<usize>, DeletePosition) {
 	let mut remaining = Vec::with_capacity(order.len());
 	let mut position = DeletePosition { top, cursor: None };
-	// 並べ替え済みの行を表示順に調べ、削除対象より前に残る件数を求める。
+	// 並べ替え済みの行を表示順に調べ、削除対象より前に残る件数を求める
 	for (row, &index) in order.iter().enumerate() {
-		// 残存行の順序とアイコン取得に使う列挙位置は変えない。
+		// 残存行の順序とアイコン取得に使う列挙位置は変えない
 		if !is_removed(index) {
 			remaining.push(index);
 			continue;
 		}
-		// 表示先頭より前の削除分だけ上に詰める。
+		// 表示先頭より前の削除分だけ上に詰める
 		if row < top {
 			position.top -= 1;
 		}
-		// フォーカスより先に選択行の削除が判明しても、フォーカス位置を優先する。
+		// フォーカスより先に選択行の削除が判明しても、フォーカス位置を優先する
 		if Some(row) == focus || (Some(row) == selection && position.cursor.is_none()) {
 			position.cursor = Some(remaining.len());
 		}
@@ -726,24 +726,24 @@ fn compact_rows(
 
 //------------------------------------------------------------------------------
 /**
- * UI スレッドで確定済みの削除行を表示順から外し、選択と表示位置を復元します。
+ * UI スレッドで確定済みの削除行を表示順から外し、選択と表示位置を復元します
  *
  * # Arguments
  *
- * - `ui`: 一覧を所有する画面。
- * - `paths`: 同じフォルダー内で削除できた項目のパス。
+ * - `ui`: 一覧を所有する画面
+ * - `paths`: 同じフォルダー内で削除できた項目のパス
  *
  * # Errors
  *
- * 一覧や状態の更新に失敗した場合はエラーを返します。ファイルの削除は確定済みです。
+ * 一覧や状態の更新に失敗した場合はエラーを返します。ファイルの削除は確定済みです
  *
  * # Notes
  *
- * 元の列挙位置はアイコン表示のために保持します。操作中のアドレス入力は変更しません。
+ * 元の列挙位置はアイコン表示のために保持します。操作中のアドレス入力は変更しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn removed(ui: &mut super::Screen, paths: &[std::path::PathBuf]) -> io::Result<()> {
-	// 削除結果がない場合は一覧と選択をそのまま維持する。
+	// 削除結果がない場合は一覧と選択をそのまま維持する
 	let Some(folder) = paths.first().and_then(|p| p.parent()) else {
 		return Ok(());
 	};
@@ -755,18 +755,18 @@ pub(super) fn removed(ui: &mut super::Screen, paths: &[std::path::PathBuf]) -> i
 		if pane.tabs[pane.current].path != folder {
 			continue;
 		}
-		// 操作前に発行された列挙結果が後から届いても削除項目を復活させない。
+		// 操作前に発行された列挙結果が後から届いても削除項目を復活させない
 		if pane.request.is_some() {
 			super::advance(pane)?;
 		}
-		// 操作中のペインからフォルダが消えたときだけツリーも同期する。
+		// 操作中のペインからフォルダが消えたときだけツリーも同期する
 		let (order, position) = remaining_rows(pane, |index| {
 			let entry = &pane.entries[index];
 			let deleted = names.contains(entry.name.as_os_str());
 			tree |= deleted && i == ui.active && entry.is_dir;
 			deleted
 		});
-		// 表示上限外の項目だけなら選択を変更しない。
+		// 表示上限外の項目だけなら選択を変更しない
 		if order.len() != pane.order.len() {
 			patch(
 				pane,
@@ -789,7 +789,7 @@ pub(super) fn removed(ui: &mut super::Screen, paths: &[std::path::PathBuf]) -> i
 /**
  * 新しい列挙結果 entries の表示順 order から copies の出力だけを末尾へ移します。
  * シェルが決めた複製名は、直前の一覧 previous の表示対象 visible との名前・属性差で識別します。
- * 各グループの列順を保ち、対象が表示上限の外にある場合などは表示位置を維持します。
+ * 各グループの列順を保ち、対象が表示上限の外にある場合などは表示位置を維持します
  */
 //------------------------------------------------------------------------------
 fn append_copies(
@@ -799,7 +799,7 @@ fn append_copies(
 	previous: &[Entry],
 	visible: &[usize],
 ) -> Position {
-	// 通常コピーは確定名だけを使い、シェルが命名した場合だけ旧一覧の名前を集める。
+	// 通常コピーは確定名だけを使い、シェルが命名した場合だけ旧一覧の名前を集める
 	let known: std::collections::HashMap<_, _> = match copies {
 		Copies::Names(_) | Copies::Archive(_) => Default::default(),
 		Copies::Shell | Copies::ShellNames(_) => visible
@@ -817,13 +817,13 @@ fn append_copies(
 				names.contains(name) && known.get(name).is_none_or(|old| **old != entries[index])
 			}
 		};
-		// 対象の列挙番号だけを取り出し、アイコンと操作対象の対応を変えない。
+		// 対象の列挙番号だけを取り出し、アイコンと操作対象の対応を変えない
 		if copied {
 			added.push(index);
 		}
 		!copied
 	});
-	// 競合のスキップなどで新規行がないときはスクロールしない。
+	// 競合のスキップなどで新規行がないときはスクロールしない
 	if added.is_empty() {
 		return Position::Keep;
 	}
@@ -838,7 +838,7 @@ fn append_copies(
 //------------------------------------------------------------------------------
 /**
  * UI スレッドで pane を離れる直前の表示順だけをタブに記録します。
- * 初回の列挙中やエラー時には前回の記録を上書きしません。
+ * 初回の列挙中やエラー時には前回の記録を上書きしません
  */
 //------------------------------------------------------------------------------
 pub(super) fn remember_order(pane: &mut Pane) {
@@ -854,11 +854,11 @@ pub(super) fn remember_order(pane: &mut Pane) {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで pane の選択を変えずに末尾行を表示します。空の一覧は移動しません。 */
+/** UI スレッドで pane の選択を変えずに末尾行を表示します。空の一覧は移動しません */
 //------------------------------------------------------------------------------
 fn show_last(pane: &Pane) {
 	if let Some(row) = pane.order.len().checked_sub(1) {
-		// SAFETY: 同一 UI スレッドの仮想一覧に登録済みの行番号を同期送信する。
+		// SAFETY: 同一 UI スレッドの仮想一覧に登録済みの行番号を同期送信する
 		unsafe {
 			SendMessageW(pane.list, cc::LVM_ENSUREVISIBLE, row, 0);
 		}
@@ -868,7 +868,7 @@ fn show_last(pane: &Pane) {
 //------------------------------------------------------------------------------
 /**
  * entries の列順 order を、previous に残る名前順と新着の順に組み直します。
- * 消えた名前は省き、新着同士は列順を保ちます。追加があれば真を返します。
+ * 消えた名前は省き、新着同士は列順を保ちます。追加があれば真を返します
  */
 //------------------------------------------------------------------------------
 fn retain_order<'a>(
@@ -879,7 +879,7 @@ fn retain_order<'a>(
 	let mut indices: std::collections::HashMap<_, _> =
 		order.iter().map(|&i| (&entries[i].name, i)).collect();
 	let mut next = Vec::with_capacity(order.len());
-	// 行番号は再列挙で変わるため、旧表示名を新しい列挙位置に引き直す。
+	// 行番号は再列挙で変わるため、旧表示名を新しい列挙位置に引き直す
 	next.extend(previous.filter_map(|name| indices.remove(name)));
 	let added = !indices.is_empty();
 	if added {
@@ -899,7 +899,7 @@ fn retain_order<'a>(
  * UI スレッドで実際の名前と属性を照合し、手動更新以外では新着を末尾に表示します。
  * copies があれば今回の出力だけを末尾へ移し、次の更新には引き継ぎません。
  * reveal は手動更新時だけ単一選択の表示を優先します。
- * Win32 の更新失敗時はエラーを返します。ファイルの確定結果は変更しません。
+ * Win32 の更新失敗時はエラーを返します。ファイルの確定結果は変更しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn reconcile(
@@ -909,14 +909,14 @@ pub(super) fn reconcile(
 	reveal: bool,
 	language: Language,
 ) -> io::Result<()> {
-	// 名前の昇順ではワーカーが用意した列挙順をそのまま使う。
+	// 名前の昇順ではワーカーが用意した列挙順をそのまま使う
 	let mut order = if pane.sort == Default::default() {
 		(0..entries.len()).collect()
 	} else {
 		pane.sort.order(&entries)
 	};
 	let saved = pane.tabs[pane.current].previous.take();
-	// F5 と列指定変更時は再整列し、通常の照合では前回から残る行を動かさない。
+	// F5 と列指定変更時は再整列し、通常の照合では前回から残る行を動かさない
 	let added = if reveal {
 		false
 	} else if let Some((sort, names)) = saved {
@@ -944,7 +944,7 @@ pub(super) fn reconcile(
 /**
  * 削除位置 cursor と更新後の件数 count から残存行の選択・フォーカス states を補います。
  * had_selection が偽なら新しい選択を作りません。空の一覧や残存するフォーカスを維持する場合は
- * 範囲選択の新しい起点を返さず、選択行へフォーカスを移した場合だけその表示行を返します。
+ * 範囲選択の新しい起点を返さず、選択行へフォーカスを移した場合だけその表示行を返します
  */
 //------------------------------------------------------------------------------
 fn restore_after_deletion(
@@ -957,22 +957,22 @@ fn restore_after_deletion(
 	let has_focus = states
 		.iter()
 		.any(|(_, state)| state & cc::LVIS_FOCUSED != 0);
-	// 一部の選択が残るときは選択行を増やさず、消えたフォーカスだけを補う。
+	// 一部の選択が残るときは選択行を増やさず、消えたフォーカスだけを補う
 	if let Some((row, state)) = states
 		.iter_mut()
 		.find(|(_, state)| *state & cc::LVIS_SELECTED != 0)
 	{
-		// 既存のフォーカスと選択が別の行にあっても同じ項目に残す。
+		// 既存のフォーカスと選択が別の行にあっても同じ項目に残す
 		if has_focus {
 			return None;
 		}
 		*state |= cc::LVIS_FOCUSED;
 		return Some(*row);
 	}
-	// すべての選択が消えたら削除位置へ移り、末尾の削除時だけ直前の行を使う。
+	// すべての選択が消えたら削除位置へ移り、末尾の削除時だけ直前の行を使う
 	let row = cursor.min(last);
 	let mut state = cc::LVIS_FOCUSED;
-	// 元から選択のないペインではフォーカス行だけを補う。
+	// 元から選択のないペインではフォーカス行だけを補う
 	if had_selection {
 		state |= cc::LVIS_SELECTED;
 	}
@@ -984,19 +984,19 @@ fn restore_after_deletion(
 //------------------------------------------------------------------------------
 /**
  * 同一 UI スレッドの一覧を一度の件数変更で更新し、貼り付け後は最後の出力を選択し、それ以外では残存する選択を復元します。
- * 削除で選択行がすべて消えた場合は、その位置の次の行を選択し、末尾では最後の行を選択します。
+ * 削除で選択行がすべて消えた場合は、その位置の次の行を選択し、末尾では最後の行を選択します
  *
  * # Arguments
  *
- * - `pane`: 更新する一覧と、その更新前の表示順。
- * - `entries`: 更新後の列挙結果。
- * - `order`: 更新後の表示行と列挙位置の対応。
- * - `position`: 先頭項目の維持、手動更新時の単一選択、コピー後の末尾表示または削除後の位置。
- * - `language`: 一覧の表示言語。
+ * - `pane`: 更新する一覧と、その更新前の表示順
+ * - `entries`: 更新後の列挙結果
+ * - `order`: 更新後の表示行と列挙位置の対応
+ * - `position`: 先頭項目の維持、手動更新時の単一選択、コピー後の末尾表示または削除後の位置
+ * - `language`: 一覧の表示言語
  *
  * # Errors
  *
- * 件数を設定できない場合はエラーを返します。登録済みの一覧情報は呼び出し元で破棄します。
+ * 件数を設定できない場合はエラーを返します。登録済みの一覧情報は呼び出し元で破棄します
  */
 //------------------------------------------------------------------------------
 fn patch(
@@ -1007,7 +1007,7 @@ fn patch(
 	language: Language,
 ) -> io::Result<()> {
 	let list = pane.list;
-	// SAFETY: 自スレッドの一覧から数値の表示位置とフォーカス行だけを同期取得する。
+	// SAFETY: 自スレッドの一覧から数値の表示位置とフォーカス行だけを同期取得する
 	let (top, focus) = unsafe {
 		(
 			SendMessageW(list, cc::LVM_GETTOPINDEX, 0, 0).max(0) as usize,
@@ -1034,7 +1034,7 @@ fn patch(
 	let mut reveal_row = None;
 	let focused = pane.order.get(focus).map(|&i| &pane.entries[i].name);
 	let mut states = Vec::new();
-	// コピー後は末尾を基準に、件数変更後の一画面の行数で最終ページの先頭に調整する。
+	// コピー後は末尾を基準に、件数変更後の一画面の行数で最終ページの先頭に調整する
 	let (mut target, anchor, cursor) = match position {
 		Position::Keep | Position::Reveal => (
 			top,
@@ -1044,7 +1044,7 @@ fn patch(
 		Position::Bottom | Position::ScrollOnly => (order.len(), None, None),
 		Position::Deleted(position) => (position.top, None, position.cursor),
 	};
-	// 貼り付け後は旧選択を復元せず、出力グループの最終行を選択する。
+	// 貼り付け後は旧選択を復元せず、出力グループの最終行を選択する
 	if bottom {
 		reveal_row = order.len().checked_sub(1);
 		if let Some(row) = reveal_row {
@@ -1077,7 +1077,7 @@ fn patch(
 			}
 		}
 	}
-	// 削除対象にカーソルが含まれるときだけ代わりの行を探す。
+	// 削除対象にカーソルが含まれるときだけ代わりの行を探す
 	let selection_mark = cursor
 		.and_then(|row| restore_after_deletion(&mut states, row, order.len(), !selected.is_empty()))
 		.or(reveal_row);
@@ -1085,7 +1085,7 @@ fn patch(
 		stateMask: cc::LVIS_SELECTED | cc::LVIS_FOCUSED,
 		..Default::default()
 	};
-	// SAFETY: 同期送信中は item と旧行が有効。選択が別項目にずれないよう先に解除する。
+	// SAFETY: 同期送信中は item と旧行が有効。選択が別項目にずれないよう先に解除する
 	unsafe {
 		SendMessageW(
 			list,
@@ -1097,7 +1097,7 @@ fn patch(
 	pane.entries = entries;
 	pane.order = order;
 	register(pane, language);
-	// SAFETY: 新しい行情報を登録済み。子ウィンドウは UI スレッドが所有し、構造体は各同期呼び出し中有効。
+	// SAFETY: 新しい行情報を登録済み。子ウィンドウは UI スレッドが所有し、構造体は各同期呼び出し中有効
 	unsafe {
 		super::frame::check(SendMessageW(
 			list,
@@ -1110,7 +1110,7 @@ fn patch(
 			item.state = state;
 			SendMessageW(list, cc::LVM_SETITEMSTATE, row, &raw const item as isize);
 		}
-		// 新たな選択先を Shift による範囲選択の起点にも使う。
+		// 新たな選択先を Shift による範囲選択の起点にも使う
 		if let Some(row) = selection_mark {
 			SendMessageW(list, cc::LVM_SETSELECTIONMARK, 0, row as isize);
 		}
@@ -1133,7 +1133,7 @@ fn patch(
 			let dy = (first as isize - current) * (bounds.bottom - bounds.top) as isize;
 			SendMessageW(list, cc::LVM_SCROLL, 0, dy);
 		}
-		// 行高取得やスクロール量の丸めに左右されず、最終行全体を可視にする。
+		// 行高取得やスクロール量の丸めに左右されず、最終行全体を可視にする
 		if bottom {
 			SendMessageW(list, cc::LVM_ENSUREVISIBLE, pane.order.len() - 1, 0);
 		}

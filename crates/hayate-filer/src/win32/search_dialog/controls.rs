@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: controls.rs
- * - 概要: 検索と容量分析のウィンドウ、入力欄、二つの仮想一覧を作成して配置します。
- * - バージョン: 01.03.00
+ * - 概要: 検索と容量分析のウィンドウ、入力欄、二つの仮想一覧を作成して配置します
+ * - バージョン: 01.03.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -34,53 +34,53 @@ use super::{CLOSE, LEFT, QUERY, RIGHT, procedure};
 use crate::language::Labels;
 use crate::win32::{Screen, frame, frame::check, view::place, wide};
 
-// 検索用ウィンドウ内の通知番号。閉じる操作には標準の取消番号を使う。
+// 検索用ウィンドウ内の通知番号。閉じる操作には標準の取消番号を使う
 const STATUS: usize = 1103;
 const LOCATION: usize = 1104;
 const PROMPT: usize = 1105;
 const MATCH_HEADING: usize = 1106;
 const SIZE_HEADING: usize = 1107;
 
-/// UI スレッドで検索ウィンドウの生存中だけ借用する子コントロールです。
+/// UI スレッドで検索ウィンドウの生存中だけ借用する子コントロールです
 pub(super) struct Controls {
-	/// 検索種別を選ぶ共通タブです。
+	/// 検索種別を選ぶ共通タブです
 	pub(super) tabs: HWND,
-	/// 検索ワードの入力欄です。
+	/// 検索ワードの入力欄です
 	pub(super) query: HWND,
-	/// 名前の絞り込み結果です。
+	/// 名前の絞り込み結果です
 	pub(super) left: HWND,
-	/// 容量順の全項目です。
+	/// 容量順の全項目です
 	pub(super) right: HWND,
-	/// 進捗、合計、失敗を表示する領域です。
+	/// 進捗、合計、失敗を表示する領域です
 	pub(super) status: HWND,
-	/// 選択項目の絶対パスをコピーできる読み取り専用欄です。
+	/// 選択項目の絶対パスをコピーできる読み取り専用欄です
 	pub(super) location: HWND,
-	/// 左の一覧の件数付き見出しです。
+	/// 左の一覧の件数付き見出しです
 	pub(super) matches: HWND,
-	/// 右の一覧の件数付き見出しです。
+	/// 右の一覧の件数付き見出しです
 	pub(super) largest: HWND,
-	/// 入力欄のラベルです。
+	/// 入力欄のラベルです
 	prompt: HWND,
-	/// 閉じるボタンです。
+	/// 閉じるボタンです
 	close: HWND,
 }
 
 //------------------------------------------------------------------------------
 /**
- * 主画面 `ui` のモニター内に、対象 `root` とバージョンを示す非表示の検索画面を作成します。
+ * 主画面 `ui` のモニター内に、対象 `root` とバージョンを示す非表示の検索画面を作成します
  *
  * # Returns
  *
- * 主画面と独立して前後を切り替えられるウィンドウです。呼び出し元が初期化失敗時に破棄します。
+ * 主画面と独立して前後を切り替えられるウィンドウです。呼び出し元が初期化失敗時に破棄します
  *
  * # Errors
  *
- * クラス登録、表示位置の取得、ウィンドウ作成に失敗した場合は主画面を維持します。
+ * クラス登録、表示位置の取得、ウィンドウ作成に失敗した場合は主画面を維持します
  */
 //------------------------------------------------------------------------------
 pub(super) fn window(ui: &Screen, root: &Path) -> io::Result<HWND> {
 	let owner = ui.frame.handle;
-	// SAFETY: プロセスのモジュールとシステム所有のカーソル、ブラシを借用する。
+	// SAFETY: プロセスのモジュールとシステム所有のカーソル、ブラシを借用する
 	let class = unsafe {
 		wm::WNDCLASSW {
 			lpfnWndProc: Some(procedure),
@@ -91,10 +91,10 @@ pub(super) fn window(ui: &Screen, root: &Path) -> io::Result<HWND> {
 			..Default::default()
 		}
 	};
-	// SAFETY: クラス名とコールバックはプロセスの終了まで有効。再表示時は同じ登録を使う。
+	// SAFETY: クラス名とコールバックはプロセスの終了まで有効。再表示時は同じ登録を使う
 	if unsafe { wm::RegisterClassW(&class) } == 0 {
 		let error = io::Error::last_os_error();
-		// 初回の登録失敗を既存の登録と取り違えない。
+		// 初回の登録失敗を既存の登録と取り違えない
 		if error.raw_os_error() != Some(ERROR_CLASS_ALREADY_EXISTS as i32) {
 			return Err(error);
 		}
@@ -104,7 +104,7 @@ pub(super) fn window(ui: &Screen, root: &Path) -> io::Result<HWND> {
 		cbSize: size_of::<gdi::MONITORINFO>() as u32,
 		..Default::default()
 	};
-	// SAFETY: 有効な親と初期化済みの出力構造体を同期照会中だけ貸す。
+	// SAFETY: 有効な親と初期化済みの出力構造体を同期照会中だけ貸す
 	unsafe {
 		check(wm::GetWindowRect(owner, &mut parent))?;
 		let display = gdi::MonitorFromWindow(owner, gdi::MONITOR_DEFAULTTONEAREST);
@@ -122,7 +122,7 @@ pub(super) fn window(ui: &Screen, root: &Path) -> io::Result<HWND> {
 		crate::TITLE,
 		root.display()
 	));
-	// SAFETY: 所有者と同じ UI スレッドで作成し、文字列は返却まで有効。状態ポインターは渡さない。
+	// SAFETY: 所有者と同じ UI スレッドで作成し、文字列は返却まで有効。状態ポインターは渡さない
 	let handle = unsafe {
 		wm::CreateWindowExW(
 			0,
@@ -140,9 +140,9 @@ pub(super) fn window(ui: &Screen, root: &Path) -> io::Result<HWND> {
 		)
 	};
 	check(i32::from(!handle.is_null()))?;
-	// タイトル用のアイコンが読み込み済みなら、主画面の所有物を検索画面の寿命中だけ借りる。
+	// タイトル用のアイコンが読み込み済みなら、主画面の所有物を検索画面の寿命中だけ借りる
 	if let Some(icons) = &ui.icons {
-		// SAFETY: 所有ウィンドウの破棄は主画面とそのアイコンの解放より先に完了する。
+		// SAFETY: 所有ウィンドウの破棄は主画面とそのアイコンの解放より先に完了する
 		unsafe {
 			wm::SendMessageW(
 				handle,
@@ -159,7 +159,7 @@ pub(super) fn window(ui: &Screen, root: &Path) -> io::Result<HWND> {
 /**
  * `ui` と同じスレッドの `window` に子を作り、未選択時の表示に `root` を使います。
  * 主画面の翻訳とフォントを使い、表示前に検索専用のフォントへ切り替えます。
- * 失敗時は呼び出し元が親と一緒に作成済みの子を回収します。
+ * 失敗時は呼び出し元が親と一緒に作成済みの子を回収します
  */
 //------------------------------------------------------------------------------
 pub(super) fn create(ui: &Screen, window: HWND, root: &Path) -> io::Result<Controls> {
@@ -202,7 +202,7 @@ pub(super) fn create(ui: &Screen, window: HWND, root: &Path) -> io::Result<Contr
 			pszText: label.as_mut_ptr(),
 			..Default::default()
 		};
-		// SAFETY: 同期挿入が終わるまでタブの文字列と項目構造体を保持する。
+		// SAFETY: 同期挿入が終わるまでタブの文字列と項目構造体を保持する
 		check(i32::from(
 			unsafe { wm::SendMessageW(tabs, cc::TCM_INSERTITEMW, index, &raw const item as isize) }
 				>= 0,
@@ -225,10 +225,10 @@ pub(super) fn create(ui: &Screen, window: HWND, root: &Path) -> io::Result<Contr
 		status: label(t.search_scanning, STATUS)?,
 		close: child(w!("BUTTON"), t.search_close, wm::WS_TABSTOP, CLOSE)?,
 	};
-	// SAFETY: ツリーの共用画像番号は関連付けアイコンへの切替後も変わらない。所有権は主画面に残す。
+	// SAFETY: ツリーの共用画像番号は関連付けアイコンへの切替後も変わらない。所有権は主画面に残す
 	let images =
 		unsafe { wm::SendMessageW(ui.tree, cc::TVM_GETIMAGELIST, cc::TVSIL_NORMAL as usize, 0) };
-	// どちらの一覧でもパス、ファイル数、容量を同じ位置で比較できるようにする。
+	// どちらの一覧でもパス、ファイル数、容量を同じ位置で比較できるようにする
 	for list in [fields.left, fields.right] {
 		columns(list, t, ui.frame.px.max(12), images)?;
 	}
@@ -239,12 +239,12 @@ pub(super) fn create(ui: &Screen, window: HWND, root: &Path) -> io::Result<Contr
 //------------------------------------------------------------------------------
 /**
  * 作成直後の仮想一覧 `list` に翻訳 `t` と文字高 `unit` に応じた列を設定します。
- * `images` は借用画像リストで、未取得の 0 も許容します。列作成失敗時には以降の作成を中止します。
+ * `images` は借用画像リストで、未取得の 0 も許容します。列作成失敗時には以降の作成を中止します
  */
 //------------------------------------------------------------------------------
 fn columns(list: HWND, t: &Labels, unit: i32, images: isize) -> io::Result<()> {
 	let styles = cc::LVS_EX_FULLROWSELECT | cc::LVS_EX_DOUBLEBUFFER | cc::LVS_EX_LABELTIP;
-	// SAFETY: 同じ UI スレッドで共有スタイルの一覧に数値と主画面所有の画像リストだけを渡す。
+	// SAFETY: 同じ UI スレッドで共有スタイルの一覧に数値と主画面所有の画像リストだけを渡す
 	unsafe {
 		wm::SendMessageW(
 			list,
@@ -254,7 +254,7 @@ fn columns(list: HWND, t: &Labels, unit: i32, images: isize) -> io::Result<()> {
 		);
 		wm::SendMessageW(list, cc::LVM_SETIMAGELIST, cc::LVSIL_SMALL as usize, images);
 	}
-	// 仮想一覧の表示通知と同じ列順で、数値は右端を揃える。
+	// 仮想一覧の表示通知と同じ列順で、数値は右端を揃える
 	for (index, (text, width, format)) in [
 		(t.search_path, 12, cc::LVCFMT_LEFT),
 		(t.search_files, 7, cc::LVCFMT_RIGHT),
@@ -271,7 +271,7 @@ fn columns(list: HWND, t: &Labels, unit: i32, images: isize) -> io::Result<()> {
 			cx: width * unit,
 			..Default::default()
 		};
-		// SAFETY: 列名は NUL 終端し、列の情報とともに同期的な複製が完了するまで保持する。
+		// SAFETY: 列名は NUL 終端し、列の情報とともに同期的な複製が完了するまで保持する
 		if unsafe {
 			wm::SendMessageW(
 				list,
@@ -289,11 +289,11 @@ fn columns(list: HWND, t: &Labels, unit: i32, images: isize) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * すべての `fields` に専用の `font` を設定します。呼び出し元が子の破棄後までフォントを所有します。
+ * すべての `fields` に専用の `font` を設定します。呼び出し元が子の破棄後までフォントを所有します
  */
 //------------------------------------------------------------------------------
 pub(super) fn set_font(fields: &Controls, font: HFONT) {
-	// 子とリストビュー内部の見出し、長いパス用のヒントにも同じフォントを使う。
+	// 子とリストビュー内部の見出し、長いパス用のヒントにも同じフォントを使う
 	for handle in [
 		fields.tabs,
 		fields.query,
@@ -306,18 +306,18 @@ pub(super) fn set_font(fields: &Controls, font: HFONT) {
 		fields.location,
 		fields.close,
 	] {
-		// SAFETY: すべて同じ UI スレッドで作成済みの子で、初回描画まで再描画を保留できる。
+		// SAFETY: すべて同じ UI スレッドで作成済みの子で、初回描画まで再描画を保留できる
 		unsafe { wm::SendMessageW(handle, wm::WM_SETFONT, font as usize, 0) };
 	}
-	// 両一覧で OS が作成した内部コントロールだけを対象にする。
+	// 両一覧で OS が作成した内部コントロールだけを対象にする
 	for list in [fields.left, fields.right] {
-		// 各メッセージは作成されていない場合に NULL を返す。
+		// 各メッセージは作成されていない場合に NULL を返す
 		for request in [cc::LVM_GETHEADER, cc::LVM_GETTOOLTIPS] {
-			// SAFETY: 生成済みの子ハンドルだけを数値で取得し、破棄は一覧に任せる。
+			// SAFETY: 生成済みの子ハンドルだけを数値で取得し、破棄は一覧に任せる
 			let target = unsafe { wm::SendMessageW(list, request, 0, 0) } as HWND;
-			// ヒント未作成の環境でも一覧本体は利用できる。
+			// ヒント未作成の環境でも一覧本体は利用できる
 			if !target.is_null() {
-				// SAFETY: この一覧の内部コントロールは検索ウィンドウより先に破棄される。
+				// SAFETY: この一覧の内部コントロールは検索ウィンドウより先に破棄される
 				unsafe { wm::SendMessageW(target, wm::WM_SETFONT, font as usize, 0) };
 			}
 		}
@@ -327,12 +327,12 @@ pub(super) fn set_font(fields: &Controls, font: HFONT) {
 //------------------------------------------------------------------------------
 /**
  * UI スレッドで `window` の現在の大きさと文字高 `px` に合わせて `fields` を再配置します。
- * 失敗時は配置済みの位置を残します。列の幅を変えても件数とサイズの列幅は維持します。
+ * 失敗時は配置済みの位置を残します。列の幅を変えても件数とサイズの列幅は維持します
  */
 //------------------------------------------------------------------------------
 pub(super) fn arrange(window: HWND, fields: &Controls, px: i32) -> io::Result<()> {
 	let mut bounds = RECT::default();
-	// SAFETY: 作成済みのウィンドウに対し、同期呼び出し中の出力矩形を貸す。
+	// SAFETY: 作成済みのウィンドウに対し、同期呼び出し中の出力矩形を貸す
 	check(unsafe { wm::GetClientRect(window, &mut bounds) })?;
 	let unit = px.max(12);
 	let gap = unit * 3 / 4;
@@ -359,14 +359,14 @@ pub(super) fn arrange(window: HWND, fields: &Controls, px: i32) -> io::Result<()
 		button,
 		unit + 14,
 	)?;
-	// 左右の欄を均等にし、端数は右側の余白で吸収する。
+	// 左右の欄を均等にし、端数は右側の余白で吸収する
 	for (x, heading, list) in [
 		(gap, fields.matches, fields.left),
 		(gap * 2 + half, fields.largest, fields.right),
 	] {
 		place(heading, x, header, half, top - header)?;
 		place(list, x, top, half, path - gap - top)?;
-		// SAFETY: 幅を変更する前に、存在する数値列とシステムのスクロールバーの幅を照会する。
+		// SAFETY: 幅を変更する前に、存在する数値列とシステムのスクロールバーの幅を照会する
 		let fixed = unsafe {
 			wm::GetSystemMetrics(wm::SM_CXVSCROLL)
 				+ 2 * wm::GetSystemMetrics(wm::SM_CXEDGE)
@@ -375,7 +375,7 @@ pub(super) fn arrange(window: HWND, fields: &Controls, px: i32) -> io::Result<()
 		};
 		let column = (half - fixed).max(9 * unit);
 		check(
-			// SAFETY: 所有する一覧のパス列に対し、列番号と幅の数値だけを送る。
+			// SAFETY: 所有する一覧のパス列に対し、列番号と幅の数値だけを送る
 			unsafe { wm::SendMessageW(list, cc::LVM_SETCOLUMNWIDTH, 0, column as isize) } as i32,
 		)?;
 	}
@@ -383,14 +383,14 @@ pub(super) fn arrange(window: HWND, fields: &Controls, px: i32) -> io::Result<()
 }
 
 //------------------------------------------------------------------------------
-/** 文字高に合わせ、検索方式のタブと下のページとの境界位置を返します。 */
+/** 文字高に合わせ、検索方式のタブと下のページとの境界位置を返します */
 //------------------------------------------------------------------------------
 pub(super) fn tab_height(px: i32) -> i32 {
 	px.max(12) * 2 + 8
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで容量分析の子だけを一括で表示・非表示にします。選択や入力は保持します。 */
+/** UI スレッドで容量分析の子だけを一括で表示・非表示にします。選択や入力は保持します */
 //------------------------------------------------------------------------------
 pub(super) fn visible(fields: &Controls, show: bool) {
 	for child in [
@@ -404,7 +404,7 @@ pub(super) fn visible(fields: &Controls, show: bool) {
 		fields.location,
 		fields.close,
 	] {
-		// SAFETY: 検索画面に所有される生存中の子だけを操作する。
+		// SAFETY: 検索画面に所有される生存中の子だけを操作する
 		unsafe { wm::ShowWindow(child, if show { wm::SW_SHOWNA } else { wm::SW_HIDE }) };
 	}
 }

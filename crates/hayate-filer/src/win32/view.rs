@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: view.rs
- * - 概要: Win32 の標準部品を生成し、共通表示と配置を更新します。
- * - バージョン: 01.50.01
+ * - 概要: Win32 の標準部品を生成し、共通表示と配置を更新します
+ * - バージョン: 01.50.02
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -38,12 +38,12 @@ use windows_sys::Win32::System::SystemServices::{SS_ENDELLIPSIS, SS_NOPREFIX};
 
 //------------------------------------------------------------------------------
 /**
- * 非表示の親に標準 ReBar、作業セットと同期セットの操作部、ツールボタン、ペインを作成します。
+ * 非表示の親に標準 ReBar、作業セットと同期セットの操作部、ツールボタン、ペインを作成します
  *
  * # Arguments
  *
  * path は開始先、mask はドライブ照会の受信端、layout は初期配置、can_save は保存可否です。
- * font はポイント数、keys はキー設定、locked はロックの復元内容で、読み取れなかった場合は None です。
+ * font はポイント数、keys はキー設定、locked はロックの復元内容で、読み取れなかった場合は None です
  *
  * # Returns
  *
@@ -51,11 +51,11 @@ use windows_sys::Win32::System::SystemServices::{SS_ENDELLIPSIS, SS_NOPREFIX};
  * 非表示分を含む全ペインの復元が接続待ちでも、別の一覧の読み込みを開始できます。
  * コピー直後の一時的な表示順は復元しません。
  * 比較キューは空、比較画面とテキスト編集画面は未作成で、編集画面の保存寸法は作成後に呼び出し元が設定します。
- * 同期セットの候補の読み込みを開始し、操作画面は要求を受けてから作成します。
+ * 同期セットの候補の読み込みを開始し、操作画面は要求を受けてから作成します
  *
  * # Errors
  *
- * 一部の作成に失敗した場合も親と作成済みの子を破棄します。
+ * 一部の作成に失敗した場合も親と作成済みの子を破棄します
  */
 //------------------------------------------------------------------------------
 pub(super) fn create(
@@ -190,11 +190,11 @@ pub(super) fn create(
 			error: None,
 		});
 	}
-	// SAFETY: 作成中の UI スレッドの ID を値として取得する。
+	// SAFETY: 作成中の UI スレッドの ID を値として取得する
 	let ui_thread = unsafe { GetCurrentThreadId() };
 	let scanner = Scanner::with_notification(panes.len(), move || {
-		// SAFETY: ハンドルや参照を共有せず、呼び出し元のキューへ到着だけを知らせる。
-		// 通知失敗やモーダル画面での取りこぼし時はタイマーから回収する。
+		// SAFETY: ハンドルや参照を共有せず、呼び出し元のキューへ到着だけを知らせる
+		// 通知失敗やモーダル画面での取りこぼし時はタイマーから回収する
 		unsafe {
 			wm::PostThreadMessageW(ui_thread, super::LISTING_READY, 0, 0);
 		}
@@ -284,24 +284,24 @@ pub(super) fn create(
 
 //------------------------------------------------------------------------------
 /**
- * 先にドライブ文字でボタンとツリーを作り、後から同じボタンとタブへ画像を設定します。
+ * 先にドライブ文字でボタンとツリーを作り、後から同じボタンとタブへ画像を設定します
  *
  * # Arguments
  *
- * ui は表示先です。bar は割当変更ごとにドライブ番号、画像取得時に同順の種別と共用アイコンの所有権を渡します。
+ * ui は表示先です。bar は割当変更ごとにドライブ番号、画像取得時に同順の種別と共用アイコンの所有権を渡します
  *
  * # Errors
  *
- * 子の作成失敗時は親が途中のボタンを保持し、画像がなければ文字表示を維持します。
+ * 子の作成失敗時は親が途中のボタンを保持し、画像がなければ文字表示を維持します
  */
 //------------------------------------------------------------------------------
 pub(super) fn drives(ui: &mut Screen, bar: DriveBar) -> io::Result<()> {
-	// 同じワーカーから必ずボタンと同じ文字順で画像が届く。
+	// 同じワーカーから必ずボタンと同じ文字順で画像が届く
 	if let Some(mut incoming) = bar.icons {
-		// 既存画像の所有権を保持したまま各ボタンを新しい画像へ切り替える。
+		// 既存画像の所有権を保持したまま各ボタンを新しい画像へ切り替える
 		let icons = if let Some(icons) = ui.icons.as_mut() {
 			icons.refresh_drives(&mut incoming, &bar.items);
-			// SAFETY: 同じ UI スレッドで画像更新済みのツリーを再描画する。
+			// SAFETY: 同じ UI スレッドで画像更新済みのツリーを再描画する
 			unsafe {
 				windows_sys::Win32::Graphics::Gdi::InvalidateRect(ui.tree, std::ptr::null(), 0)
 			};
@@ -311,11 +311,11 @@ pub(super) fn drives(ui: &mut Screen, bar: DriveBar) -> io::Result<()> {
 			let lists: Vec<_> = ui.panes.iter().map(|p| p.list).collect();
 			let strips: Vec<_> = ui.panes.iter().map(|p| p.strip).collect();
 			ui.tab_images = icons.attach(ui.tree, &lists, &strips).is_ok();
-			// 既に開いている書庫でも共通の画像を利用する。
+			// 既に開いている書庫でも共通の画像を利用する
 			if let Some(dialog) = &ui.archive {
 				dialog.attach_icons(ui.tree);
 			}
-			// 初回だけ起動直後のロック代替文字を置き換える。
+			// 初回だけ起動直後のロック代替文字を置き換える
 			for (index, pane) in ui.panes.iter().enumerate() {
 				tabs(pane, index == ui.active, ui.tab_images)?;
 			}
@@ -335,12 +335,12 @@ pub(super) fn drives(ui: &mut Screen, bar: DriveBar) -> io::Result<()> {
 		}
 		return arrange(ui);
 	}
-	// 以前のボタンをドライブの文字で照合し、変更のないボタンは再利用する。
+	// 以前のボタンをドライブの文字で照合し、変更のないボタンは再利用する
 	let mut previous = [std::ptr::null_mut(); 26];
 	let initial = ui.drives.is_empty();
-	// 全てのボタンはこの画面で作成し、番号は A から Z に固定している。
+	// 全てのボタンはこの画面で作成し、番号は A から Z に固定している
 	for button in ui.drives.drain(..) {
-		// SAFETY: 生存中のボタンの番号だけを所有スレッドで読み取る。
+		// SAFETY: 生存中のボタンの番号だけを所有スレッドで読み取る
 		let id = unsafe { wm::GetDlgCtrlID(button) } as usize;
 		previous[id - DRIVE] = button;
 	}
@@ -349,7 +349,7 @@ pub(super) fn drives(ui: &mut Screen, bar: DriveBar) -> io::Result<()> {
 	// 未割当の文字を飛ばしても通知番号は実際のドライブと対応させる
 	for (index, _) in bar.items {
 		let existing = std::mem::replace(&mut previous[index], std::ptr::null_mut());
-		// 表示位置が変わる場合もボタンの対象とアイコンを保持する。
+		// 表示位置が変わる場合もボタンの対象とアイコンを保持する
 		if !existing.is_null() {
 			ui.drives.push(existing);
 			continue;
@@ -366,21 +366,21 @@ pub(super) fn drives(ui: &mut Screen, bar: DriveBar) -> io::Result<()> {
 		)?;
 		ui.drives.push(button);
 	}
-	// 現在の割当に含まれないボタンだけを取り除く。
+	// 現在の割当に含まれないボタンだけを取り除く
 	for (index, button) in previous.into_iter().enumerate() {
-		// 再利用済みのボタンや未割当の文字には触れない。
+		// 再利用済みのボタンや未割当の文字には触れない
 		if !button.is_null() {
 			changed[index] = true;
-			// SAFETY: ドライブバーが所有する不要な子を作成元のスレッドで一度だけ破棄する。
+			// SAFETY: ドライブバーが所有する不要な子を作成元のスレッドで一度だけ破棄する
 			check(unsafe { wm::DestroyWindow(button) })?;
 		}
 	}
-	// 起動時の一覧要求は既に登録されている。接続変更では対象のタブだけを更新する。
+	// 起動時の一覧要求は既に登録されている。接続変更では対象のタブだけを更新する
 	if !initial {
-		// 非表示ペインも含め、現在のタブに割当変更があった場合だけ読み直す。
+		// 非表示ペインも含め、現在のタブに割当変更があった場合だけ読み直す
 		for pane in &mut ui.panes {
 			let path = &pane.tabs[pane.current].path;
-			// 同じ文字への再接続で古い内容を持ち越さず、他のドライブは再ソートしない。
+			// 同じ文字への再接続で古い内容を持ち越さず、他のドライブは再ソートしない
 			if tree::drive_index(path).is_some_and(|index| changed[index]) {
 				super::advance(pane)?;
 			}
@@ -391,15 +391,15 @@ pub(super) fn drives(ui: &mut Screen, bar: DriveBar) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * 親のクライアント座標で子を配置します。
+ * 親のクライアント座標で子を配置します
  *
  * # Arguments
  *
- * control は親から借用した子、x、y は左上、width、height はピクセル数です。
+ * control は親から借用した子、x、y は左上、width、height はピクセル数です
  *
  * # Errors
  *
- * 移動失敗時は直前までの位置を残します。
+ * 移動失敗時は直前までの位置を残します
  */
 //------------------------------------------------------------------------------
 pub(super) fn place(control: HWND, x: i32, y: i32, width: i32, height: i32) -> io::Result<()> {
@@ -409,15 +409,15 @@ pub(super) fn place(control: HWND, x: i32, y: i32, width: i32, height: i32) -> i
 
 //------------------------------------------------------------------------------
 /**
- * 上部バー、共通ツリー、右側の一覧、状態欄を再配置します。
+ * 上部バー、共通ツリー、右側の一覧、状態欄を再配置します
  *
  * # Arguments
  *
- * ui は親と子を保持する画面です。
+ * ui は親と子を保持する画面です
  *
  * # Errors
  *
- * 寸法取得または配置失敗時は残りの配置を中止します。配置予約中の失敗ではツリー、状態欄とペインを移動しません。
+ * 寸法取得または配置失敗時は残りの配置を中止します。配置予約中の失敗ではツリー、状態欄とペインを移動しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn arrange(ui: &Screen) -> io::Result<()> {
@@ -535,11 +535,11 @@ pub(super) fn arrange(ui: &Screen) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * 画面の操作対象をタブ列下端の選択色で示します。一面なら帯を隠します。
+ * 画面の操作対象をタブ列下端の選択色で示します。一面なら帯を隠します
  *
  * # Errors
  *
- * 寸法取得または配置失敗時は画面更新を打ち切ります。
+ * 寸法取得または配置失敗時は画面更新を打ち切ります
  */
 //------------------------------------------------------------------------------
 fn highlight(ui: &Screen) -> io::Result<()> {
@@ -574,15 +574,15 @@ fn highlight(ui: &Screen) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * アクティブ面を明示し、タブ列を現在のパスと取得済みの固有画像に合わせます。
+ * アクティブ面を明示し、タブ列を現在のパスと取得済みの固有画像に合わせます
  *
  * # Arguments
  *
- * pane は表示対象、active は操作対象、images は画像の使用可否を示します。
+ * pane は表示対象、active は操作対象、images は画像の使用可否を示します
  *
  * # Errors
  *
- * 項目更新失敗時は処理を打ち切ります。
+ * 項目更新失敗時は処理を打ち切ります
  */
 //------------------------------------------------------------------------------
 pub(super) fn tabs(pane: &Pane, active: bool, images: bool) -> io::Result<()> {
@@ -628,20 +628,20 @@ pub(super) fn tabs(pane: &Pane, active: bool, images: bool) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * 操作中のペインや場所の確定時に、編集中でないアドレス欄と共通部を更新します。
+ * 操作中のペインや場所の確定時に、編集中でないアドレス欄と共通部を更新します
  *
  * # Arguments
  *
- * ui は入力処理を終えた UI スレッドの画面です。
+ * ui は入力処理を終えた UI スレッドの画面です
  *
  * # Errors
  *
- * いずれかの表示に失敗した場合は処理を終了します。
+ * いずれかの表示に失敗した場合は処理を終了します
  */
 //------------------------------------------------------------------------------
 pub(super) fn sync(ui: &mut Screen) -> io::Result<()> {
-	// タブの切り替えを表示する前に現在地を反映し、編集欄に残るフォーカスを尊重する。
-	// SAFETY: アドレス欄を所有する UI スレッドの入力先だけを照会する。
+	// タブの切り替えを表示する前に現在地を反映し、編集欄に残るフォーカスを尊重する
+	// SAFETY: アドレス欄を所有する UI スレッドの入力先だけを照会する
 	if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() } != ui.address {
 		super::address::restore(ui)?;
 	}
@@ -651,7 +651,7 @@ pub(super) fn sync(ui: &mut Screen) -> io::Result<()> {
 //------------------------------------------------------------------------------
 /**
  * UI スレッドで ui の一覧に合わせて共通表示を更新し、表示に失敗したらエラーを返します。
- * 読み込み中に始まった編集や確認中の移動先を守るため、アドレス欄には触れません。
+ * 読み込み中に始まった編集や確認中の移動先を守るため、アドレス欄には触れません
  */
 //------------------------------------------------------------------------------
 pub(super) fn sync_listing(ui: &mut Screen) -> io::Result<()> {
@@ -674,11 +674,11 @@ pub(super) fn sync_listing(ui: &mut Screen) -> io::Result<()> {
 }
 //------------------------------------------------------------------------------
 /**
- * 指定画面のメニュー、ボタン、一覧を選択中の言語で再表示します。
+ * 指定画面のメニュー、ボタン、一覧を選択中の言語で再表示します
  *
  * # Errors
  *
- * 表示更新の失敗を返します。フォルダの再列挙は行いません。
+ * 表示更新の失敗を返します。フォルダの再列挙は行いません
  */
 //------------------------------------------------------------------------------
 pub(super) fn translate(ui: &Screen) -> io::Result<()> {
@@ -711,7 +711,7 @@ pub(super) fn translate(ui: &Screen) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** 現在のプロセスの昇格状態を照会します。取得できない場合は管理者と表示しません。 */
+/** 現在のプロセスの昇格状態を照会します。取得できない場合は管理者と表示しません */
 //------------------------------------------------------------------------------
 fn elevated() -> bool {
 	use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -719,14 +719,14 @@ fn elevated() -> bool {
 	let mut raw = std::ptr::null_mut();
 	let mut info = sec::TOKEN_ELEVATION::default();
 	let mut length = 0;
-	// SAFETY: 現在のプロセスの照会用トークンだけを取得し、成功時に所有権を一度だけ引き受ける。
+	// SAFETY: 現在のプロセスの照会用トークンだけを取得し、成功時に所有権を一度だけ引き受ける
 	unsafe {
 		// 権限を確認できないときは管理者と表示しない
 		if thread::OpenProcessToken(thread::GetCurrentProcess(), sec::TOKEN_QUERY, &mut raw) == 0 {
 			return false;
 		}
 		let token = OwnedHandle::from_raw_handle(raw);
-		// SAFETY: 同期照会の間、トークンと指定サイズの出力先を保持する。
+		// SAFETY: 同期照会の間、トークンと指定サイズの出力先を保持する
 		sec::GetTokenInformation(
 			token.as_raw_handle(),
 			sec::TokenElevation,
@@ -739,7 +739,7 @@ fn elevated() -> bool {
 }
 
 //------------------------------------------------------------------------------
-/** 主画面のバージョンを保ち、昇格している場合だけ language の管理者表示を付けます。 */
+/** 主画面のバージョンを保ち、昇格している場合だけ language の管理者表示を付けます */
 //------------------------------------------------------------------------------
 fn main_title(language: super::Language, admin: bool) -> String {
 	// 昇格時だけバージョンの後に管理者表記を追加する
@@ -755,10 +755,10 @@ fn main_title(language: super::Language, admin: bool) -> String {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで初期表示前と表示言語の変更時に frame のタイトルを更新し、失敗を返します。 */
+/** UI スレッドで初期表示前と表示言語の変更時に frame のタイトルを更新し、失敗を返します */
 //------------------------------------------------------------------------------
 fn set_main_title(frame: &frame::Frame, language: super::Language) -> io::Result<()> {
 	let title = wide(&main_title(language, elevated()));
-	// SAFETY: 同期呼び出し中は親画面と終端付き文字列を保持する。
+	// SAFETY: 同期呼び出し中は親画面と終端付き文字列を保持する
 	check(unsafe { wm::SetWindowTextW(frame.handle, title.as_ptr()) })
 }

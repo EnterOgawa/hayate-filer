@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: actions.rs
- * - 概要: 検索で選んだ対象を保持し、主画面と同じファイル操作を行います。
- * - バージョン: 01.02.00
+ * - 概要: 検索で選んだ対象を保持し、主画面と同じファイル操作を行います
+ * - バージョン: 01.02.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -36,27 +36,27 @@ use windows_sys::Win32::{
 
 const MENU: u32 = wm::WM_APP + 1;
 
-/// 行番号が再利用されても、開始時の項目と画面を識別できる操作対象です。
+/// 行番号が再利用されても、開始時の項目と画面を識別できる操作対象です
 #[derive(Clone)]
 pub(in crate::win32) struct Target {
-	/// 検索の起点です。
+	/// 検索の起点です
 	root: PathBuf,
-	/// 集計時の相対パスと属性です。
+	/// 集計時の相対パスと属性です
 	entry: Arc<Entry>,
-	/// 発行した画面の識別子です。
+	/// 発行した画面の識別子です
 	token: Arc<()>,
 }
 
 impl Target {
 	//------------------------------------------------------------------------------
-	/** 作業スレッドで集計後の差し替えを検査します。不一致時は実行しません。 */
+	/** 作業スレッドで集計後の差し替えを検査します。不一致時は実行しません */
 	//------------------------------------------------------------------------------
 	pub(in crate::win32) fn validate(&self) -> io::Result<()> {
 		self.entry.validate(&self.root).map(|_| ())
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで発行元だけに結果を表示します。閉じた場合は無視します。 */
+	/** UI スレッドで発行元だけに結果を表示します。閉じた場合は無視します */
 	//------------------------------------------------------------------------------
 	pub(in crate::win32) fn notice(&self, text: &str) {
 		// 要求元と同じ画面が残っている場合だけ通知する
@@ -73,7 +73,7 @@ impl Target {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 発行元を一時的に無効にして確認します。既に閉じた場合は取消とします。 */
+	/** 発行元を一時的に無効にして確認します。既に閉じた場合は取消とします */
 	//------------------------------------------------------------------------------
 	pub(in crate::win32) fn confirm(
 		&self,
@@ -86,7 +86,7 @@ impl Target {
 		else {
 			return Ok(false);
 		};
-		// SAFETY: UI スレッドで所有する画面を確認中だけ無効化する。
+		// SAFETY: UI スレッドで所有する画面を確認中だけ無効化する
 		let focus = unsafe {
 			let focus = kb::GetFocus();
 			kb::EnableWindow(d.window, 0);
@@ -101,7 +101,7 @@ impl Target {
 		}) {
 			return Ok(false);
 		}
-		// SAFETY: 生存を確認した発行元とその子にだけ入力を戻す。
+		// SAFETY: 生存を確認した発行元とその子にだけ入力を戻す
 		unsafe {
 			kb::EnableWindow(d.window, 1);
 			wm::SetForegroundWindow(d.window);
@@ -115,7 +115,7 @@ impl Target {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで一覧の選択位置と対象を同時に取得します。空欄なら何も返しません。 */
+/** UI スレッドで一覧の選択位置と対象を同時に取得します。空欄なら何も返しません */
 //------------------------------------------------------------------------------
 fn selected(d: &Dialog, list: HWND) -> Option<(usize, Target)> {
 	// 検索結果の選択を左側の行番号で解釈する
@@ -127,7 +127,7 @@ fn selected(d: &Dialog, list: HWND) -> Option<(usize, Target)> {
 	} else {
 		return None;
 	};
-	// SAFETY: 検索画面所有の仮想一覧から数値だけを得る。
+	// SAFETY: 検索画面所有の仮想一覧から数値だけを得る
 	let row = unsafe {
 		wm::SendMessageW(
 			list,
@@ -148,7 +148,7 @@ fn selected(d: &Dialog, list: HWND) -> Option<(usize, Target)> {
 }
 
 //------------------------------------------------------------------------------
-/** 右クリック位置の対象を固定してメインループへ通知します。失敗時は操作を実行しません。 */
+/** 右クリック位置の対象を固定してメインループへ通知します。失敗時は操作を実行しません */
 //------------------------------------------------------------------------------
 pub(super) fn menu(d: &Dialog, list: HWND, position: isize) -> io::Result<()> {
 	let point = context::locate(list, position)?;
@@ -156,14 +156,14 @@ pub(super) fn menu(d: &Dialog, list: HWND, position: isize) -> io::Result<()> {
 	if let Some((_, target)) = selected(d, list) {
 		d.selection.set(list);
 		d.menu.replace(Some((target, point)));
-		// SAFETY: 発行元の画面にポインタを含まない合図だけを送る。
+		// SAFETY: 発行元の画面にポインタを含まない合図だけを送る
 		check(unsafe { wm::PostMessageW(d.window, MENU, 0, 0) })?;
 	}
 	Ok(())
 }
 
 //------------------------------------------------------------------------------
-/** 一覧のキーまたはメニューを解釈し、処理した場合は真を返します。競合時は先行操作を優先します。 */
+/** 一覧のキーまたはメニューを解釈し、処理した場合は真を返します。競合時は先行操作を優先します */
 //------------------------------------------------------------------------------
 pub(super) fn input(
 	d: &Dialog,
@@ -191,7 +191,7 @@ pub(super) fn input(
 		&& [d.controls.left, d.controls.right].contains(&msg.hwnd)
 	{
 		let key = keys::pressed(msg.wParam);
-		// 他の検索タブと同様に、選択時点の絶対パスだけを追加する。
+		// 他の検索タブと同様に、選択時点の絶対パスだけを追加する
 		if crate::win32::toolbox::shortcut(key) == Some(crate::win32::toolbox::ADD)
 			&& ui.bindings.command(key).is_none()
 		{
@@ -241,7 +241,7 @@ pub(super) fn input(
 		paths: vec![target.root.join(&target.entry.relative)],
 		members: vec![],
 		point: Default::default(),
-		// SAFETY: クリップボードを開かず更新番号だけを取得する。
+		// SAFETY: クリップボードを開かず更新番号だけを取得する
 		sequence: unsafe { DataExchange::GetClipboardSequenceNumber() },
 	};
 	// 送信失敗を検索画面へ戻す
@@ -252,7 +252,7 @@ pub(super) fn input(
 }
 
 //------------------------------------------------------------------------------
-/** 削除成功後に対象範囲だけ再集計します。古い行を無効にし、失敗時はステータスに表示します。 */
+/** 削除成功後に対象範囲だけ再集計します。古い行を無効にし、失敗時はステータスに表示します */
 //------------------------------------------------------------------------------
 pub(in crate::win32) fn removed(paths: &[PathBuf]) {
 	// 検索画面が残っていなければ再集計しない
@@ -268,7 +268,7 @@ pub(in crate::win32) fn removed(paths: &[PathBuf]) {
 	}
 	let list = d.selection.get();
 	let position = selected(&d, list).map(|(row, _)| {
-		// SAFETY: 選択を取得できた同じ一覧の先頭位置を同期取得する。
+		// SAFETY: 選択を取得できた同じ一覧の先頭位置を同期取得する
 		let top = unsafe { wm::SendMessageW(list, cc::LVM_GETTOPINDEX, 0, 0) };
 		(list, row, top.max(0) as usize)
 	});

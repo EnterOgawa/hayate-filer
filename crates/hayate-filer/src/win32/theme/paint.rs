@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: paint.rs
- * - 概要: 暗色のボタンと一覧の見出しを標準通知から描きます。
- * - バージョン: 01.01.01
+ * - 概要: 暗色のボタンと一覧の見出しを標準通知から描きます
+ * - バージョン: 01.01.02
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -26,16 +26,16 @@ use windows_sys::Win32::{
 	UI::{Controls as cc, WindowsAndMessaging as wm},
 };
 
-/// ボタンや見出しに使う背景色です。
+/// ボタンや見出しに使う背景色です
 const FACE: u32 = 0x433b36;
-/// マウス位置の背景色です。
+/// マウス位置の背景色です
 const HOT: u32 = 0x584c42;
 
 //------------------------------------------------------------------------------
-/** 呼出元が借用する描画先を共有ブラシで塗り、元の色を復元します。 */
+/** 呼出元が借用する描画先を共有ブラシで塗り、元の色を復元します */
 //------------------------------------------------------------------------------
 pub(super) fn fill(dc: gdi::HDC, r: &RECT, color: u32) {
-	// SAFETY: 有効な描画先と OS 所有のブラシをこの呼出し中だけ使います。
+	// SAFETY: 有効な描画先と OS 所有のブラシをこの呼出し中だけ使います
 	unsafe {
 		let old = gdi::SetDCBrushColor(dc, color);
 		gdi::FillRect(dc, r, gdi::GetStockObject(gdi::DC_BRUSH));
@@ -44,14 +44,14 @@ pub(super) fn fill(dc: gdi::HDC, r: &RECT, color: u32) {
 }
 
 //------------------------------------------------------------------------------
-/** 標準フォントでラベルを描き、描画先の設定を復元します。 */
+/** 標準フォントでラベルを描き、描画先の設定を復元します */
 //------------------------------------------------------------------------------
 fn label(h: HWND, dc: gdi::HDC, mut r: RECT, text: &[u16], align: u32, color: u32) {
-	// 空のスライスは描画 API が参照可能な先頭要素を持たない。
+	// 空のスライスは描画 API が参照可能な先頭要素を持たない
 	if text.is_empty() {
 		return;
 	}
-	// SAFETY: 元の部品のフォントを同期描画中だけ選択し、前の設定を戻します。
+	// SAFETY: 元の部品のフォントを同期描画中だけ選択し、前の設定を戻します
 	unsafe {
 		let saved = gdi::SaveDC(dc);
 		// 描画状態を戻せない場合は文字装飾を省く
@@ -77,13 +77,13 @@ fn label(h: HWND, dc: gdi::HDC, mut r: RECT, text: &[u16], align: u32, color: u3
 }
 
 //------------------------------------------------------------------------------
-/** 設定枠の見出しと外周だけを描き、内側に配置された別のコントロールを保持します。 */
+/** 設定枠の見出しと外周だけを描き、内側に配置された別のコントロールを保持します */
 //------------------------------------------------------------------------------
 pub(super) fn group(h: HWND, output: gdi::HDC) -> bool {
 	let mut rect = RECT::default();
 	let mut text = [0u16; 256];
 	let mut ps = gdi::PAINTSTRUCT::default();
-	// SAFETY: 画面自身の同期描画で取得した DC だけを終了し、借用した出力先は呼出側へ戻します。
+	// SAFETY: 画面自身の同期描画で取得した DC だけを終了し、借用した出力先は呼出側へ戻します
 	unsafe {
 		// 範囲が確定しない場合は標準の枠描画に戻す
 		if wm::GetClientRect(h, &mut rect) == 0 {
@@ -132,12 +132,12 @@ pub(super) fn group(h: HWND, output: gdi::HDC) -> bool {
 }
 
 //------------------------------------------------------------------------------
-/** 押下状態とアイコンを標準ボタンから取得し、操作や通知はボタン自身に任せます。 */
+/** 押下状態とアイコンを標準ボタンから取得し、操作や通知はボタン自身に任せます */
 //------------------------------------------------------------------------------
 fn button(h: HWND, d: &cc::NMCUSTOMDRAW) -> Option<isize> {
 	let mut r = d.rc;
 	let mut text = [0u16; 512];
-	// SAFETY: 同一スレッドで通知元のボタンと借用中のアイコンを同期描画します。
+	// SAFETY: 同一スレッドで通知元のボタンと借用中のアイコンを同期描画します
 	unsafe {
 		let style = wm::GetWindowLongW(h, wm::GWL_STYLE);
 		let kind = style & wm::BS_TYPEMASK;
@@ -252,7 +252,7 @@ fn button(h: HWND, d: &cc::NMCUSTOMDRAW) -> Option<isize> {
 }
 
 //------------------------------------------------------------------------------
-/** 見出しの位置・幅・整列・ソート方向を読み取り、ドラッグ中も現在の幅に収めます。 */
+/** 見出しの位置・幅・整列・ソート方向を読み取り、ドラッグ中も現在の幅に収めます */
 //------------------------------------------------------------------------------
 fn header(h: HWND, d: &cc::NMCUSTOMDRAW) -> Option<isize> {
 	// 見出しの描画前に余白の背景を統一する
@@ -264,7 +264,7 @@ fn header(h: HWND, d: &cc::NMCUSTOMDRAW) -> Option<isize> {
 	if d.dwDrawStage == cc::CDDS_POSTPAINT {
 		let mut edge = RECT::default();
 		let mut area = RECT::default();
-		// SAFETY: 末尾列の右側だけを塗ります。座標はいずれも見出し内です。
+		// SAFETY: 末尾列の右側だけを塗ります。座標はいずれも見出し内です
 		unsafe {
 			wm::GetClientRect(h, &mut area);
 			let count = wm::SendMessageW(h, cc::HDM_GETITEMCOUNT, 0, 0);
@@ -294,7 +294,7 @@ fn header(h: HWND, d: &cc::NMCUSTOMDRAW) -> Option<isize> {
 		cchTextMax: buf.len() as i32,
 		..Default::default()
 	};
-	// SAFETY: 同期通知中の有効な見出しから指定列をローカル配列へ複製します。
+	// SAFETY: 同期通知中の有効な見出しから指定列をローカル配列へ複製します
 	if unsafe { wm::SendMessageW(h, cc::HDM_GETITEMW, d.dwItemSpec, &raw mut item as isize) } == 0 {
 		return None;
 	}
@@ -341,7 +341,7 @@ fn header(h: HWND, d: &cc::NMCUSTOMDRAW) -> Option<isize> {
 }
 
 //------------------------------------------------------------------------------
-/** 同期描画通知のうち標準の見出しとボタンだけを引き受けます。 */
+/** 同期描画通知のうち標準の見出しとボタンだけを引き受けます */
 //------------------------------------------------------------------------------
 pub(super) fn draw(d: &cc::NMCUSTOMDRAW, list: bool) -> Option<isize> {
 	let h = d.hdr.hwndFrom;

@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: tools.rs
- * - 概要: ツールバー用の 16 ピクセルの操作アイコンを生成します。
- * - バージョン: 01.08.00
+ * - 概要: ツールバー用の 16 ピクセルの操作アイコンを生成します
+ * - バージョン: 01.08.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -27,21 +27,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 	BM_GETIMAGE, BM_SETIMAGE, CreateIcon, DestroyIcon, HICON, IMAGE_ICON, IsWindow, SendMessageW,
 };
 
-/// 生成する正方形アイコンの一辺の長さ（ピクセル）です。
+/// 生成する正方形アイコンの一辺の長さ（ピクセル）です
 pub(super) const ICON_SIZE: usize = 16;
-// 操作の図柄は外周に 2 ピクセルずつの余白をとる。
+// 操作の図柄は外周に 2 ピクセルずつの余白をとる
 const GLYPH_SIZE: usize = 12;
 const MARGIN: usize = (ICON_SIZE - GLYPH_SIZE) / 2;
 
-// 不透明な ARGB の描画色。
+// 不透明な ARGB の描画色
 const BLUE: u32 = 0xff22_5898;
 const GREEN: u32 = 0xff20_792c;
 const RED: u32 = 0xffc0_3131;
 
-/// 上端から順に図柄の各行を表します。`#` が描画点です。
+/// 上端から順に図柄の各行を表します。`#` が描画点です
 pub(super) type Glyph = [&'static [u8; GLYPH_SIZE]; GLYPH_SIZE];
 
-// 左右、上下、ペイン追加、ペイン削除の順。
+// 左右、上下、ペイン追加、ペイン削除の順
 const GLYPHS: [(Glyph, u32); 4] = [
 	(
 		[
@@ -113,19 +113,19 @@ const GLYPHS: [(Glyph, u32); 4] = [
 	),
 ];
 
-// 固定の分割操作に、配色切替とバスケットを加える。
+// 固定の分割操作に、配色切替とバスケットを加える
 const COUNT: usize = GLYPHS.len() + 2;
 
-/// ボタンに貸し出したアイコンを所有します。ボタンの破棄後に解放します。
+/// ボタンに貸し出したアイコンを所有します。ボタンの破棄後に解放します
 pub(super) struct Tools<const N: usize = COUNT> {
-	/// 作成済みアイコンのハンドル。作成途中で失敗した場合、残りは NULL です。
+	/// 作成済みアイコンのハンドル。作成途中で失敗した場合、残りは NULL です
 	icons: [HICON; N],
 }
 
 impl<const N: usize> Drop for Tools<N> {
 	//------------------------------------------------------------------------------
 	/**
-	 * 作成済みのアイコンを UI スレッドで解放します。
+	 * 作成済みのアイコンを UI スレッドで解放します
 	 */
 	//------------------------------------------------------------------------------
 	#[expect(
@@ -133,9 +133,9 @@ impl<const N: usize> Drop for Tools<N> {
 		reason = "契約コメントをタブで字下げします。"
 	)]
 	fn drop(&mut self) {
-		// 作成した分だけを解放する。設定先は破棄済みか以前の画像に戻っている。
+		// 作成した分だけを解放する。設定先は破棄済みか以前の画像に戻っている
 		for &icon in self.icons.iter().filter(|icon| !icon.is_null()) {
-			// SAFETY: CreateIcon により所有したハンドルを一度だけ解放する。
+			// SAFETY: CreateIcon により所有したハンドルを一度だけ解放する
 			unsafe { DestroyIcon(icon) };
 		}
 	}
@@ -143,32 +143,32 @@ impl<const N: usize> Drop for Tools<N> {
 
 //------------------------------------------------------------------------------
 /**
- * ツールバーのボタンに操作アイコンを設定します。
+ * ツールバーのボタンに操作アイコンを設定します
  *
  * # Arguments
  *
  * - `buttons`: 左右分割、上下分割、ペイン追加、ペイン削除、配色切替、バスケットの順です。
- *   呼び出し元と同じ UI スレッドに属する、標準のボタンコントロールを指定します。
+ *   呼び出し元と同じ UI スレッドに属する、標準のボタンコントロールを指定します
  *
  * # Returns
  *
- * アイコンの所有値です。ボタンが破棄されるまで、呼び出し元が保持します。
+ * アイコンの所有値です。ボタンが破棄されるまで、呼び出し元が保持します
  *
  * # Errors
  *
  * 個数、ハンドル、画像生成に問題がある場合、ボタンを変更せずに失敗します。
- * 画像設定が失敗した場合は以前の画像に戻し、作成したアイコンを解放します。
+ * 画像設定が失敗した場合は以前の画像に戻し、作成したアイコンを解放します
  *
  * # Notes
  *
- * `BS_ICON` を付けたボタンに設定します。方向ボタンの選択状態は呼び出し側が管理します。
+ * `BS_ICON` を付けたボタンに設定します。方向ボタンの選択状態は呼び出し側が管理します
  */
 //------------------------------------------------------------------------------
 pub(super) fn attach(buttons: &[HWND]) -> io::Result<Tools> {
-	// 途中まで設定して失敗しないよう、ボタンの個数と有効性を先に確認する。
+	// 途中まで設定して失敗しないよう、ボタンの個数と有効性を先に確認する
 	if buttons.len() != COUNT
 		|| buttons.iter().enumerate().any(|(index, &button)| {
-			// SAFETY: IsWindow はハンドル値を照会し、参照を要求しない。
+			// SAFETY: IsWindow はハンドル値を照会し、参照を要求しない
 			let invalid = unsafe { IsWindow(button) } == 0;
 			invalid || buttons[..index].contains(&button)
 		}) {
@@ -177,7 +177,7 @@ pub(super) fn attach(buttons: &[HWND]) -> io::Result<Tools> {
 	let mut tools = Tools {
 		icons: [null_mut(); COUNT],
 	};
-	// すべてのアイコンを揃えてから、ボタンを更新する。
+	// すべてのアイコンを揃えてから、ボタンを更新する
 	for (icon, (glyph, color)) in tools.icons.iter_mut().zip(GLYPHS) {
 		// 暗色のツールバーで埋もれない色に置き換える
 		let ink = if super::theme::dark() {
@@ -215,7 +215,7 @@ pub(super) fn attach(buttons: &[HWND]) -> io::Result<Tools> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで 16 行の図柄を配色に応じて変換します。生成失敗時はハンドルを返しません。 */
+/** UI スレッドで 16 行の図柄を配色に応じて変換します。生成失敗時はハンドルを返しません */
 //------------------------------------------------------------------------------
 fn pictogram(rows: [&str; ICON_SIZE]) -> io::Result<HICON> {
 	let dark = super::theme::dark();
@@ -256,13 +256,13 @@ fn pictogram(rows: [&str; ICON_SIZE]) -> io::Result<HICON> {
 }
 
 //------------------------------------------------------------------------------
-/** 同一 UI スレッドの ZIP、FTP、PDF ボタンに図柄を貸します。失敗時は既存の画像を保ちます。 */
+/** 同一 UI スレッドの ZIP、FTP、PDF ボタンに図柄を貸します。失敗時は既存の画像を保ちます */
 //------------------------------------------------------------------------------
 pub(super) fn basket_icons(buttons: [HWND; 3]) -> io::Result<Tools<3>> {
 	let mut images = Tools {
 		icons: [null_mut(); 3],
 	};
-	// ファスナー付きフォルダ、上向き矢印とサーバー、重ねた文書の順。
+	// ファスナー付きフォルダ、上向き矢印とサーバー、重ねた文書の順
 	for (icon, rows) in images.icons.iter_mut().zip([
 		[
 			"................",
@@ -325,11 +325,11 @@ pub(super) fn basket_icons(buttons: [HWND; 3]) -> io::Result<Tools<3>> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで owner が所有する説明欄を作り、そのハンドルを返します。生成失敗時はヌルを返します。 */
+/** UI スレッドで owner が所有する説明欄を作り、そのハンドルを返します。生成失敗時はヌルを返します */
 //------------------------------------------------------------------------------
 pub(super) fn hints(owner: HWND, items: &[(HWND, &'static str)]) -> HWND {
 	use windows_sys::Win32::UI::{Controls as cc, WindowsAndMessaging as wm};
-	// SAFETY: 表示文は TTM_ADDTOOLW が同期コピーする。説明欄も所有元とともに破棄される。
+	// SAFETY: 表示文は TTM_ADDTOOLW が同期コピーする。説明欄も所有元とともに破棄される
 	unsafe {
 		let tips = wm::CreateWindowExW(
 			wm::WS_EX_TOPMOST,
@@ -351,7 +351,7 @@ pub(super) fn hints(owner: HWND, items: &[(HWND, &'static str)]) -> HWND {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで owner が所有する生成済みの説明欄を更新します。未生成の説明欄は処理しません。 */
+/** UI スレッドで owner が所有する生成済みの説明欄を更新します。未生成の説明欄は処理しません */
 //------------------------------------------------------------------------------
 pub(super) fn update_hints(tips: HWND, owner: HWND, items: &[(HWND, &'static str)]) {
 	set_hints(
@@ -363,7 +363,7 @@ pub(super) fn update_hints(tips: HWND, owner: HWND, items: &[(HWND, &'static str
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで各ボタンの説明を同期処理で登録または更新します。各ハンドルは呼び出し中だけ借用します。 */
+/** UI スレッドで各ボタンの説明を同期処理で登録または更新します。各ハンドルは呼び出し中だけ借用します */
 //------------------------------------------------------------------------------
 fn set_hints(tips: HWND, owner: HWND, items: &[(HWND, &'static str)], message: u32) {
 	use windows_sys::Win32::UI::{Controls as cc, WindowsAndMessaging as wm};
@@ -380,13 +380,13 @@ fn set_hints(tips: HWND, owner: HWND, items: &[(HWND, &'static str)], message: u
 			lpszText: label.as_ptr().cast_mut(),
 			..Default::default()
 		};
-		// SAFETY: 同一スレッドの説明欄に登録・更新用の構造体を同期処理の間だけ貸す。
+		// SAFETY: 同一スレッドの説明欄に登録・更新用の構造体を同期処理の間だけ貸す
 		unsafe { wm::SendMessageW(tips, message, 0, &tool as *const _ as isize) };
 	}
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで作業・同期セットの順に追加、更新、最後に実行の画像を設定します。失敗時は元の画像を維持します。 */
+/** UI スレッドで作業・同期セットの順に追加、更新、最後に実行の画像を設定します。失敗時は元の画像を維持します */
 //------------------------------------------------------------------------------
 pub(super) fn set_icons(buttons: [HWND; 5]) -> io::Result<Tools<5>> {
 	const EDIT: Glyph = [
@@ -439,7 +439,7 @@ pub(super) fn set_icons(buttons: [HWND; 5]) -> io::Result<Tools<5>> {
 }
 
 //------------------------------------------------------------------------------
-/** 既存のボタン配色の上で判読できる青色の矢印を作ります。右向きは左向きを反転します。 */
+/** 既存のボタン配色の上で判読できる青色の矢印を作ります。右向きは左向きを反転します */
 //------------------------------------------------------------------------------
 fn arrow(right: bool) -> [u32; ICON_SIZE * ICON_SIZE] {
 	let mut pixels = [0; ICON_SIZE * ICON_SIZE];
@@ -460,7 +460,7 @@ fn arrow(right: bool) -> [u32; ICON_SIZE * ICON_SIZE] {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドの前・次ボタンに画像を貸し出します。失敗時は旧画像に戻し、生成した画像を解放します。 */
+/** UI スレッドの前・次ボタンに画像を貸し出します。失敗時は旧画像に戻し、生成した画像を解放します */
 //------------------------------------------------------------------------------
 pub(super) fn page_icons(buttons: [HWND; 2]) -> io::Result<Tools<2>> {
 	let mut tools = Tools {
@@ -474,25 +474,25 @@ pub(super) fn page_icons(buttons: [HWND; 2]) -> io::Result<Tools<2>> {
 }
 
 //------------------------------------------------------------------------------
-/** 同じ UI スレッドで所有する各ボタンに画像を設定し、失敗した場合は設定前に戻します。 */
+/** 同じ UI スレッドで所有する各ボタンに画像を設定し、失敗した場合は設定前に戻します */
 //------------------------------------------------------------------------------
 fn install<const N: usize>(buttons: &[HWND], tools: Tools<N>) -> io::Result<Tools<N>> {
 	let mut previous = [0; N];
 	let image_type = IMAGE_ICON as usize;
-	// ボタンの設定を一件ずつ確認し、最初の設定失敗で打ち切る。
+	// ボタンの設定を一件ずつ確認し、最初の設定失敗で打ち切る
 	for (index, (&button, &icon)) in buttons.iter().zip(&tools.icons).enumerate() {
-		// SAFETY: 同一 UI スレッドの有効な標準ボタンに所有中の画像を貸し出す。
+		// SAFETY: 同一 UI スレッドの有効な標準ボタンに所有中の画像を貸し出す
 		let (old, actual) = unsafe {
 			let old = SendMessageW(button, BM_SETIMAGE, image_type, icon as isize);
 			let actual = SendMessageW(button, BM_GETIMAGE, image_type, 0);
 			(old, actual)
 		};
 		previous[index] = old;
-		// 途中で失敗した場合は、成功済みのボタンも以前の画像に戻してから解放する。
+		// 途中で失敗した場合は、成功済みのボタンも以前の画像に戻してから解放する
 		if actual != icon as isize {
-			// 設定を試みた順の逆順で旧画像の割り当てを復元する。
+			// 設定を試みた順の逆順で旧画像の割り当てを復元する
 			for (&button, old) in buttons[..=index].iter().zip(previous).rev() {
-				// SAFETY: 旧画像は解放しておらず、同じボタンへハンドルを戻す。
+				// SAFETY: 旧画像は解放しておらず、同じボタンへハンドルを戻す
 				unsafe { SendMessageW(button, BM_SETIMAGE, image_type, old) };
 			}
 			return Err(io::Error::other("ボタンにアイコンを設定できませんでした。"));
@@ -503,25 +503,25 @@ fn install<const N: usize>(buttons: &[HWND], tools: Tools<N>) -> io::Result<Tool
 
 //------------------------------------------------------------------------------
 /**
- * 単色の図柄を、透過マスク付きの 16×16 ピクセルのアイコンに変換します。
+ * 単色の図柄を、透過マスク付きの 16×16 ピクセルのアイコンに変換します
  *
  * # Arguments
  *
- * - `glyph`: 上端から並べた図柄の各行。
- * - `color`: 描画する ARGB 色。
- * - `offset`: アイコンの左端と上端から画像までの余白（ピクセル）。最大4です。
+ * - `glyph`: 上端から並べた図柄の各行
+ * - `color`: 描画する ARGB 色
+ * - `offset`: アイコンの左端と上端から画像までの余白（ピクセル）。最大4です
  *
  * # Returns
  *
- * 呼び出し元が `DestroyIcon` で解放するハンドルです。
+ * 呼び出し元が `DestroyIcon` で解放するハンドルです
  *
  * # Errors
  *
- * 図柄が境界を超える場合や Win32 でアイコンを生成できない場合にエラーを返します。
+ * 図柄が境界を超える場合や Win32 でアイコンを生成できない場合にエラーを返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn create(glyph: Glyph, color: u32, offset: usize) -> io::Result<HICON> {
-	// 描画点を処理する前に、図柄が16ピクセル内に収まることを確認する。
+	// 描画点を処理する前に、図柄が16ピクセル内に収まることを確認する
 	if offset > ICON_SIZE - GLYPH_SIZE {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
@@ -530,10 +530,10 @@ pub(super) fn create(glyph: Glyph, color: u32, offset: usize) -> io::Result<HICO
 	}
 
 	let mut pixels = [0_u32; ICON_SIZE * ICON_SIZE];
-	// 図柄を余白の内側に貼り付け、背景と描画点の透過を区別する。
+	// 図柄を余白の内側に貼り付け、背景と描画点の透過を区別する
 	for (y, row) in glyph.iter().enumerate() {
 		let y = y + offset;
-		// 行内の描画点だけを不透明にする。
+		// 行内の描画点だけを不透明にする
 		for (x, _) in row.iter().enumerate().filter(|(_, bit)| **bit == b'#') {
 			let x = x + offset;
 
@@ -544,7 +544,7 @@ pub(super) fn create(glyph: Glyph, color: u32, offset: usize) -> io::Result<HICO
 }
 
 //------------------------------------------------------------------------------
-/** 明暗に合わせて月と四芒星を描きます。各画素の被覆率を乗算済み ARGB に変換します。 */
+/** 明暗に合わせて月と四芒星を描きます。各画素の被覆率を乗算済み ARGB に変換します */
 //------------------------------------------------------------------------------
 fn moon(dark: bool) -> [u32; ICON_SIZE * ICON_SIZE] {
 	// 背景に応じて月の明暗と星の色を決める
@@ -562,7 +562,7 @@ fn moon(dark: bool) -> [u32; ICON_SIZE * ICON_SIZE] {
 		for j in 0..SAMPLES {
 			let u = x as f32 + ((j % SCALE) as f32 + 0.5) / SCALE as f32;
 			let v = y as f32 + ((j / SCALE) as f32 + 0.5) / SCALE as f32;
-			// 二つの円の差で月の輪郭を作り、内側の余白に光をひとつ置く。
+			// 二つの円の差で月の輪郭を作り、内側の余白に光をひとつ置く
 			let rgb = if (u - 7.7).powi(2) + (v - 8.1).powi(2) <= 6.95_f32.powi(2)
 				&& (u - 11.0).powi(2) + (v - 5.0).powi(2) > 6.0_f32.powi(2)
 			{
@@ -585,7 +585,7 @@ fn moon(dark: bool) -> [u32; ICON_SIZE * ICON_SIZE] {
 }
 
 //------------------------------------------------------------------------------
-/** 16×16 の ARGB から所有アイコンを作ります。失敗時は OS のエラーを返します。 */
+/** 16×16 の ARGB から所有アイコンを作ります。失敗時は OS のエラーを返します */
 //------------------------------------------------------------------------------
 pub(super) fn icon_from_pixels(pixels: &[u32; ICON_SIZE * ICON_SIZE]) -> io::Result<HICON> {
 	let mut and_mask = [0xff_u8; ICON_SIZE * (ICON_SIZE / 8)];
@@ -596,7 +596,7 @@ pub(super) fn icon_from_pixels(pixels: &[u32; ICON_SIZE * ICON_SIZE]) -> io::Res
 			and_mask[i / 8] &= !(0x80 >> (i % 8));
 		}
 	}
-	// SAFETY: 1 ビットと 32 ビットの配列は寸法どおりで、同期呼び出しが内容を複製する。
+	// SAFETY: 1 ビットと 32 ビットの配列は寸法どおりで、同期呼び出しが内容を複製する
 	let icon = unsafe {
 		CreateIcon(
 			null_mut(),
@@ -608,7 +608,7 @@ pub(super) fn icon_from_pixels(pixels: &[u32; ICON_SIZE * ICON_SIZE]) -> io::Res
 			pixels.as_ptr().cast(),
 		)
 	};
-	// 生成に失敗した NULL を所有値として保存しない。
+	// 生成に失敗した NULL を所有値として保存しない
 	if icon.is_null() {
 		return Err(io::Error::last_os_error());
 	}

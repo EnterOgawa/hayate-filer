@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: actions.rs
- * - 概要: サムネイルの選択画像を本体のファイル操作に渡し、確定した変更を反映します。
- * - バージョン: 01.00.01
+ * - 概要: サムネイルの選択画像を本体のファイル操作に渡し、確定した変更を反映します
+ * - バージョン: 01.00.02
  * - 作成日: 2026/12/21
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -34,13 +34,13 @@ use std::{
 };
 use windows_sys::Win32::System::DataExchange;
 
-/// UI スレッドで操作元の寿命だけを追跡し、画面を保持しません。
+/// UI スレッドで操作元の寿命だけを追跡し、画面を保持しません
 #[derive(Clone)]
 pub(in crate::win32) struct Origin(Weak<()>);
 
 impl Origin {
 	//------------------------------------------------------------------------------
-	/** ui に発行元の一覧がまだ存在するときだけ確認画面の所有者を返します。 */
+	/** ui に発行元の一覧がまだ存在するときだけ確認画面の所有者を返します */
 	//------------------------------------------------------------------------------
 	pub(in crate::win32) fn owner(&self, ui: &Screen) -> Option<HWND> {
 		let gallery = ui.gallery.as_ref()?;
@@ -48,7 +48,7 @@ impl Origin {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 操作を始めた一覧の状態欄へ text を表示します。閉じた場合は何もしません。 */
+	/** 操作を始めた一覧の状態欄へ text を表示します。閉じた場合は何もしません */
 	//------------------------------------------------------------------------------
 	pub(in crate::win32) fn notice(&self, ui: &mut Screen, text: &'static str) {
 		if self.owner(ui).is_some()
@@ -63,7 +63,7 @@ impl Origin {
 //------------------------------------------------------------------------------
 /**
  * 一覧宛ての msg を bindings に従って変換します。右クリック時は対象を先に選択します。
- * 空欄・取消・長押しは 0、対象外のキーは None を返します。
+ * 空欄・取消・長押しは 0、対象外のキーは None を返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn command(g: &mut Gallery, msg: &wm::MSG, bindings: Bindings) -> Option<usize> {
@@ -114,7 +114,7 @@ pub(super) fn command(g: &mut Gallery, msg: &wm::MSG, bindings: Bindings) -> Opt
 }
 
 //------------------------------------------------------------------------------
-/** 選択中の一枚を固定して id の処理を依頼します。削除は表示時の実体を添え、受付失敗時は元の一覧を保持します。 */
+/** 選択中の一枚を固定して id の処理を依頼します。削除は表示時の実体を添え、受付失敗時は元の一覧を保持します */
 //------------------------------------------------------------------------------
 pub(super) fn run(ui: &mut Screen, jobs: &mut Jobs, id: usize) {
 	let Some(g) = &ui.gallery else { return };
@@ -136,7 +136,7 @@ pub(super) fn run(ui: &mut Screen, jobs: &mut Jobs, id: usize) {
 		}
 		return;
 	}
-	// 古いパスだけで削除を受け付けず、読み込んだカードの識別値を専用 STA へ渡す。
+	// 古いパスだけで削除を受け付けず、読み込んだカードの識別値を専用 STA へ渡す
 	if matches!(id, RECYCLE | file_job::DELETE_KEY | file_job::PERMANENT) {
 		let identity = g
 			.cards
@@ -144,7 +144,7 @@ pub(super) fn run(ui: &mut Screen, jobs: &mut Jobs, id: usize) {
 			.borrow()
 			.get(&selected)
 			.and_then(|card| card.identity);
-		// 未読込や識別不能の場合は削除を依頼せず、カードとファイルを保持する。
+		// 未読込や識別不能の場合は削除を依頼せず、カードとファイルを保持する
 		if identity.is_some_and(|identity| jobs.delete_image(id, path, identity)) {
 			jobs.gallery = Some(origin);
 		} else {
@@ -163,7 +163,7 @@ pub(super) fn run(ui: &mut Screen, jobs: &mut Jobs, id: usize) {
 		paths: vec![path],
 		members: vec![],
 		point: Default::default(),
-		// SAFETY: クリップボードを開かず、開始時の更新番号のみ取得する。
+		// SAFETY: クリップボードを開かず、開始時の更新番号のみ取得する
 		sequence: unsafe { DataExchange::GetClipboardSequenceNumber() },
 	};
 	if jobs.enqueue(request, None) {
@@ -174,7 +174,7 @@ pub(super) fn run(ui: &mut Screen, jobs: &mut Jobs, id: usize) {
 }
 
 //------------------------------------------------------------------------------
-/** 改名済みの old がある場合だけ new に置き換え、現在の選択位置を維持します。 */
+/** 改名済みの old がある場合だけ new に置き換え、現在の選択位置を維持します */
 //------------------------------------------------------------------------------
 pub(in crate::win32) fn renamed(ui: &mut Screen, old: &Path, new: PathBuf) {
 	let Some(g) = &mut ui.gallery else { return };
@@ -189,7 +189,7 @@ pub(in crate::win32) fn renamed(ui: &mut Screen, old: &Path, new: PathBuf) {
 //------------------------------------------------------------------------------
 /**
  * 削除に成功した paths だけを除き、選択画像が消えた場合は同位置か末尾を選びます。
- * 最後の画像が消えたら閉じ、再配置失敗時には古い位置で操作できないよう一覧を閉じます。
+ * 最後の画像が消えたら閉じ、再配置失敗時には古い位置で操作できないよう一覧を閉じます
  */
 //------------------------------------------------------------------------------
 pub(in crate::win32) fn removed(ui: &mut Screen, paths: &[PathBuf]) {

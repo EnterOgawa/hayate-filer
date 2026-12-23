@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: thumbnails.rs
- * - 概要: スクリーンショットの編集結果を小さく並べて切替先を選びます。
- * - バージョン: 01.01.00
+ * - 概要: スクリーンショットの編集結果を小さく並べて切替先を選びます
+ * - バージョン: 01.01.01
  * - 作成日: 2026/12/22
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -34,10 +34,10 @@ const OK: usize = 1;
 const CANCEL: usize = 2;
 
 //------------------------------------------------------------------------------
-/** 正の寸法の撮影画像から透明な余白付きの一覧用画素を作ります。元画像を変更せず、縮小後の各画素で最大四点を平均します。 */
+/** 正の寸法の撮影画像から透明な余白付きの一覧用画素を作ります。元画像を変更せず、縮小後の各画素で最大四点を平均します */
 //------------------------------------------------------------------------------
 fn thumbnail(image: &Shot, width: i32, height: i32, percent: i32) -> Vec<u8> {
-	// 小さい撮影画像も倍率に応じて原寸より大きく表示する。
+	// 小さい撮影画像も倍率に応じて原寸より大きく表示する
 	let scale = (f64::from(width) / f64::from(image.width))
 		.min(f64::from(height) / f64::from(image.height))
 		.min(f64::from(percent) / 100.0);
@@ -57,7 +57,7 @@ fn thumbnail(image: &Shot, width: i32, height: i32, percent: i32) -> Vec<u8> {
 			((4 * pos + offset) as i64 * i64::from(source) / i64::from(4 * span)) as usize
 		})
 	};
-	// 縦横の比率を保ち、画像外は透明にして一覧の背景色を見せる。
+	// 縦横の比率を保ち、画像外は透明にして一覧の背景色を見せる
 	for y in area.top..area.bottom {
 		let [a, b] = samples(y - area.top, area.bottom - area.top, image.height)
 			.map(|row| row * image.width as usize);
@@ -78,7 +78,7 @@ fn thumbnail(image: &Shot, width: i32, height: i32, percent: i32) -> Vec<u8> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで一覧のクリックをタブ切替通知に変え、枠の変更に追従します。子の配置失敗時も撮影画像を保ちます。 */
+/** UI スレッドで一覧のクリックをタブ切替通知に変え、枠の変更に追従します。子の配置失敗時も撮影画像を保ちます */
 //------------------------------------------------------------------------------
 unsafe extern "system" fn notify(
 	owner: HWND,
@@ -88,7 +88,7 @@ unsafe extern "system" fn notify(
 	id: usize,
 	unit: usize,
 ) -> isize {
-	// SAFETY: 有効な子と通知中だけ借りられる構造体を UI スレッドで使用し、参照を保持しない。
+	// SAFETY: 有効な子と通知中だけ借りられる構造体を UI スレッドで使用し、参照を保持しない
 	unsafe {
 		let u = unit as i32;
 		if msg == wm::WM_GETMINMAXINFO && lp != 0 {
@@ -116,12 +116,12 @@ unsafe extern "system" fn notify(
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで owner 内の一覧とボタンを文字寸法 u に合わせます。移動に失敗した子は次のサイズ変更で再配置します。 */
+/** UI スレッドで owner 内の一覧とボタンを文字寸法 u に合わせます。移動に失敗した子は次のサイズ変更で再配置します */
 //------------------------------------------------------------------------------
 fn layout(owner: HWND, u: i32) {
 	let area = client(owner);
 	let y = area.bottom - 3 * u;
-	// SAFETY: 同じ親で作成済みの子だけを移動し、画像リストの内容と選択は保持する。
+	// SAFETY: 同じ親で作成済みの子だけを移動し、画像リストの内容と選択は保持する
 	unsafe {
 		wm::MoveWindow(
 			child(owner, LIST),
@@ -143,10 +143,10 @@ fn layout(owner: HWND, u: i32) {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで list の選択位置を返します。未選択または照会失敗なら None です。 */
+/** UI スレッドで list の選択位置を返します。未選択または照会失敗なら None です */
 //------------------------------------------------------------------------------
 fn selected(list: HWND) -> Option<usize> {
-	// SAFETY: 所有中の標準一覧に整数引数だけで問い合わせる。
+	// SAFETY: 所有中の標準一覧に整数引数だけで問い合わせる
 	usize::try_from(unsafe {
 		wm::SendMessageW(
 			list,
@@ -159,14 +159,14 @@ fn selected(list: HWND) -> Option<usize> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで editor の全タブを unit と percent に合わせて描き、owner の一覧画像だけを交換します。作成失敗時は新しいリストを解放して元の表示を残します。 */
+/** UI スレッドで editor の全タブを unit と percent に合わせて描き、owner の一覧画像だけを交換します。作成失敗時は新しいリストを解放して元の表示を残します */
 //------------------------------------------------------------------------------
 fn resize_images(editor: &Editor, owner: HWND, unit: i32, percent: i32) -> io::Result<()> {
 	let list = child(owner, LIST);
 	let width = 15 * unit * percent / 100;
 	let height = 9 * unit * percent / 100;
 	let spacing = (width + unit) | ((height + 3 * unit) << 16);
-	// SAFETY: 全画素を同期コピーし、画像の所有権を移す前に一時ビットマップを解放する。
+	// SAFETY: 全画素を同期コピーし、画像の所有権を移す前に一時ビットマップを解放する
 	unsafe {
 		let album = editor.album.borrow();
 		let images =
@@ -189,7 +189,7 @@ fn resize_images(editor: &Editor, owner: HWND, unit: i32, percent: i32) -> io::R
 			}
 		}
 		drop(album);
-		// LVS_SHAREIMAGELISTS のない一覧が現在の画像を破棄する。取り外した旧リストだけをここで解放する。
+		// LVS_SHAREIMAGELISTS のない一覧が現在の画像を破棄する。取り外した旧リストだけをここで解放する
 		let old = wm::SendMessageW(
 			list,
 			cc::LVM_SETIMAGELIST,
@@ -213,14 +213,14 @@ fn resize_images(editor: &Editor, owner: HWND, unit: i32, percent: i32) -> io::R
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで editor の撮影順に list へ項目を追加します。失敗時も親の破棄で子と項目を回収します。 */
+/** UI スレッドで editor の撮影順に list へ項目を追加します。失敗時も親の破棄で子と項目を回収します */
 //------------------------------------------------------------------------------
 fn populate(editor: &Editor, list: HWND) -> io::Result<()> {
 	let tabs = child(editor.frame.handle, TABS);
 	let album = editor.album.borrow();
-	// SAFETY: 一覧とタブは同じ UI スレッド上で存続し、文字列は挿入時に同期複写される。
+	// SAFETY: 一覧とタブは同じ UI スレッド上で存続し、文字列は挿入時に同期複写される
 	unsafe {
-		// 表示名は途中のタブを閉じた場合でも元の番号を維持する。
+		// 表示名は途中のタブを閉じた場合でも元の番号を維持する
 		for (index, doc) in album.pages.iter().enumerate() {
 			let name = pages::tab_name(tabs, index)?;
 			let shot = &doc.image;
@@ -253,7 +253,7 @@ fn populate(editor: &Editor, list: HWND) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで ui の設定を借りて一覧を開き、選ぶたびに editor の表示を切り替えます。終了時や生成・入力失敗時は最後に表示したタブを保ちます。 */
+/** UI スレッドで ui の設定を借りて一覧を開き、選ぶたびに editor の表示を切り替えます。終了時や生成・入力失敗時は最後に表示したタブを保ちます */
 //------------------------------------------------------------------------------
 pub(super) fn choose(editor: &Editor, ui: &Screen) -> io::Result<()> {
 	let labels = editor.labels;
@@ -295,7 +295,7 @@ pub(super) fn choose(editor: &Editor, ui: &Screen) -> io::Result<()> {
 				PERCENT,
 				(0, 0, 1, 1),
 			)?;
-			// SAFETY: 表示前の専用ダイアログだけにサイズ枠を設定し、サブクラスには整数の文字寸法を渡す。
+			// SAFETY: 表示前の専用ダイアログだけにサイズ枠を設定し、サブクラスには整数の文字寸法を渡す
 			unsafe {
 				let style = wm::GetWindowLongW(owner, wm::GWL_STYLE);
 				wm::SetWindowLongW(
@@ -309,7 +309,7 @@ pub(super) fn choose(editor: &Editor, ui: &Screen) -> io::Result<()> {
 					LIST,
 					unit as usize,
 				))?;
-				// 編集画像の中央を隠しにくいよう、作業領域の右端を初期位置にする。
+				// 編集画像の中央を隠しにくいよう、作業領域の右端を初期位置にする
 				let mut bounds = RECT::default();
 				check(wm::GetWindowRect(owner, &mut bounds))?;
 				let mut monitor = gdi::MONITORINFO {

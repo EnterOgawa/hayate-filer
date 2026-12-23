@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: win32.rs
- * - 概要: 共有ツリーと各ペインの表示要求を UI スレッドで調停します。
- * - バージョン: 01.76.00
+ * - 概要: 共有ツリーと各ペインの表示要求を UI スレッドで調停します
+ * - バージョン: 01.76.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -95,11 +95,11 @@ use frame::Frame;
 
 // 言語切り替えの通知番号は他の操作と分ける
 const LANGUAGE: usize = 1000;
-// UI スレッドに一覧の完了を知らせる。結果は列挙の受信箱に保持する。
+// UI スレッドに一覧の完了を知らせる。結果は列挙の受信箱に保持する
 const LISTING_READY: u32 = wm::WM_APP + 7;
 
 //------------------------------------------------------------------------------
-/** 指定言語の操作番号・表示名をメニューと共有します。 */
+/** 指定言語の操作番号・表示名をメニューと共有します */
 //------------------------------------------------------------------------------
 fn toolbar(language: Language) -> [(usize, &'static str); 9] {
 	let t = language.labels();
@@ -115,206 +115,206 @@ fn toolbar(language: Language) -> [(usize, &'static str); 9] {
 		(DARK, t.dark_mode),
 	]
 }
-/// ツールバーと表示メニューで共有する配色切替です。
+/// ツールバーと表示メニューで共有する配色切替です
 const DARK: usize = 71;
-/// ファイルメニューと選択項目の FTP 転送コマンドです。
+/// ファイルメニューと選択項目の FTP 転送コマンドです
 const FTP: usize = 72;
-/// 転送を開始せずに SSH のシェルへ接続します。
+/// 転送を開始せずに SSH のシェルへ接続します
 const SSH_TERMINAL: usize = 6120;
-/// ツールバーから Base64 の変換画面を開くコマンドです。
+/// ツールバーから Base64 の変換画面を開くコマンドです
 const BASE64: usize = 73;
 const EXIT: usize = 9;
 const LOCK: usize = 10;
 const CLOSE: usize = 11;
 const ACCENT: usize = 12;
-/// タブの移動先を示す縦線の識別子。
+/// タブの移動先を示す縦線の識別子
 const TAB_MARKER: usize = 19;
-/// キー割り当て画面を表示するメニュー番号。
+/// キー割り当て画面を表示するメニュー番号
 const KEYS: usize = 13;
-/// 名前変更の操作番号。
+/// 名前変更の操作番号
 const RENAME: usize = 14;
-/// 設定画面を開くコマンド。
+/// 設定画面を開くコマンド
 const OPTIONS: usize = 15;
-/// 配布先を手動で確認するメニュー番号。
+/// 配布先を手動で確認するメニュー番号
 const UPDATE_CHECK: usize = 85;
-/// 製品情報を開くヘルプメニューの操作番号。
+/// 製品情報を開くヘルプメニューの操作番号
 const ABOUT: usize = 86;
 const DRIVE: usize = 100;
 
-/// タブの識別子は閉じても再利用しません。
+/// タブの識別子は閉じても再利用しません
 struct Tab {
-	/// このタブだけの移動履歴です。
+	/// このタブだけの移動履歴です
 	history: tabs::History,
-	/// 非表示にした時点の列指定と名前順。タブ復帰後の照合で使い切ります。
+	/// 非表示にした時点の列指定と名前順。タブ復帰後の照合で使い切ります
 	previous: Option<(crate::sort::Sort, Vec<std::ffi::OsString>)>,
-	/// 表示先の変化で失効し、タブの並べ替えで保持する画像です。
+	/// 表示先の変化で失効し、タブの並べ替えで保持する画像です
 	image: tabs::Image,
-	/// ロック中は閉じず、別の場所は新規タブへ移す。
+	/// ロック中は閉じず、別の場所は新規タブへ移す
 	locked: bool,
-	/// ペイン内の生成番号。
+	/// ペイン内の生成番号
 	id: u64,
-	/// 表示名への変換前の絶対パス。
+	/// 表示名への変換前の絶対パス
 	path: PathBuf,
 }
 
-/// 常設ペインです。非表示中もタブと選択を残します。
+/// 常設ペインです。非表示中もタブと選択を残します
 struct Pane {
-	/// 親所有のタブ列。
+	/// 親所有のタブ列
 	strip: HWND,
-	/// 親所有の一覧。
+	/// 親所有の一覧
 	list: HWND,
-	/// 最低一件のタブ。
+	/// 最低一件のタブ
 	tabs: Vec<Tab>,
-	/// 現在のタブ位置。
+	/// 現在のタブ位置
 	current: usize,
-	/// この一覧に適用できる唯一の要求。
+	/// この一覧に適用できる唯一の要求
 	key: Key,
-	/// キューに余裕ができたら送る要求の有無。
+	/// キューに余裕ができたら送る要求の有無
 	pending: bool,
-	/// 受理時の送信キーと宛先キー。同じ列挙を受ける面でも宛先キーは個別です。
+	/// 受理時の送信キーと宛先キー。同じ列挙を受ける面でも宛先キーは個別です
 	request: Option<(Key, Key)>,
-	/// 現行世代の列挙結果に一度だけ適用するコピー先の表示指定です。
+	/// 現行世代の列挙結果に一度だけ適用するコピー先の表示指定です
 	copies: Option<Rc<transfer::Copies>>,
-	/// 手動更新の結果に限り、単一の選択行を画面に収めます。
+	/// 手動更新の結果に限り、単一の選択行を画面に収めます
 	reveal_selection: bool,
-	/// 親へ戻った世代の一覧で一度だけ選択する、移動元のフォルダ名です。
+	/// 親へ戻った世代の一覧で一度だけ選択する、移動元のフォルダ名です
 	return_folder: Option<std::ffi::OsString>,
-	/// 共有する列挙結果に対するペイン固有の表示順。
+	/// 共有する列挙結果に対するペイン固有の表示順
 	order: Rc<Vec<usize>>,
-	/// 並べ替えの列と方向。
+	/// 並べ替えの列と方向
 	sort: crate::sort::Sort,
-	/// ツリーとも共有する列挙位置ごとの操作対象。改名後も位置を保つ。
+	/// ツリーとも共有する列挙位置ごとの操作対象。改名後も位置を保つ
 	entries: Rc<Vec<Entry>>,
-	/// 最後の読み込みで発生したエラー。再要求時に解除します。
+	/// 最後の読み込みで発生したエラー。再要求時に解除します
 	error: Option<Rc<io::Error>>,
 }
 
-/// UI ループが単独所有し、コールバックへ渡さない表示状態です。
+/// UI ループが単独所有し、コールバックへ渡さない表示状態です
 struct Screen {
-	/// 主画面より先に解放する書庫の内容一覧です。
+	/// 主画面より先に解放する書庫の内容一覧です
 	archive: Option<archive_dialog::Dialog>,
-	/// 主画面より先に破棄する縮小画像の一覧です。
+	/// 主画面より先に破棄する縮小画像の一覧です
 	gallery: Option<viewer::gallery::Gallery>,
-	/// 所有者と COM の終了前に閉じるメディアプレーヤーです。
+	/// 所有者と COM の終了前に閉じるメディアプレーヤーです
 	media: Option<media::Player>,
-	/// 所有者より先に閉じる Markdown 閲覧画面です。
+	/// 所有者より先に閉じる Markdown 閲覧画面です
 	markdown: Option<markdown::Dialog>,
-	/// 画面を閉じても PDF 出力の完了通知を回収します。
+	/// 画面を閉じても PDF 出力の完了通知を回収します
 	pdf_job: Option<markdown::Export>,
-	/// OLE 初期化中だけ主画面が単独で所有する PDF 画面と編集状態です。
+	/// OLE 初期化中だけ主画面が単独で所有する PDF 画面と編集状態です
 	pdf: Option<pdf_viewer::Dialog>,
-	/// ファイラーから開いたサイトの編集画面です。
+	/// ファイラーから開いたサイトの編集画面です
 	html: Option<std::rc::Rc<html_editor::Dialog>>,
-	/// 所有者より先に破棄するテキストエディターです。
+	/// 所有者より先に破棄するテキストエディターです
 	editors: Vec<editor::Editor>,
-	/// ファイルごとのハッシュ計算画面です。
+	/// ファイルごとのハッシュ計算画面です
 	hash: Option<hash::Dialog>,
-	/// 画面と転送ワーカーの応答先をまとめて所有します。
+	/// 画面と転送ワーカーの応答先をまとめて所有します
 	ftp: Option<ftp::Dialog>,
-	/// 独立した SSH 端末の接続設定と認証中の通知先です。
+	/// 独立した SSH 端末の接続設定と認証中の通知先です
 	ssh: Option<ftp::Connection>,
-	/// 最後に閉じたテキスト編集画面の通常時の外寸と最大化状態です。
+	/// 最後に閉じたテキスト編集画面の通常時の外寸と最大化状態です
 	editor_size: Option<WindowSize>,
-	/// 所有者より先に破棄する読み取り専用の比較画面です。
+	/// 所有者より先に破棄する読み取り専用の比較画面です
 	comparison: Option<compare::Dialog>,
-	/// 次の比較で左側に表示する項目です。終了時は保存しません。
+	/// 次の比較で左側に表示する項目です。終了時は保存しません
 	compare_queue: Option<compare::Target>,
-	/// ZIP の作成条件。
+	/// ZIP の作成条件
 	zip: crate::zip_settings::ZipSettings,
-	/// 読み取りエラー時には ZIP 設定の上書きを避けます。
+	/// 読み取りエラー時には ZIP 設定の上書きを避けます
 	can_zip: bool,
-	/// ロック済みタブがない面を開く初期パス。
+	/// ロック済みタブがない面を開く初期パス
 	start_path: PathBuf,
-	/// 作業セットの選択と保存状態。
+	/// 作業セットの選択と保存状態
 	sets: workset_bar::Bar,
-	/// 同期セットの管理・差分確認と実行中の処理です。
+	/// 同期セットの管理・差分確認と実行中の処理です
 	sync: Option<sync_set::Dialog>,
-	/// 同期セットの初回読込とツールバーの確定済み登録です。
+	/// 同期セットの初回読込とツールバーの確定済み登録です
 	sync_catalog: sync_set::Startup,
-	/// 確定済みのお気に入りと保存中の受信端。
+	/// 確定済みのお気に入りと保存中の受信端
 	favorites: favorite_menu::State,
-	/// 移動可能な上部のグループ。
+	/// 移動可能な上部のグループ
 	bands: bands::Bands,
-	/// 選択項目の非同期照会。
+	/// 選択項目の非同期照会
 	info: status::Info,
-	/// 名前変更の編集と実行状態。
+	/// 名前変更の編集と実行状態
 	rename: rename::Rename,
-	/// 文字サイズを保存できるかどうか。
+	/// 文字サイズを保存できるかどうか
 	can_font: bool,
-	/// 一覧の表示上限を保存できる設定状態かどうか。
+	/// 一覧の表示上限を保存できる設定状態かどうか
 	can_limit: bool,
-	/// 設定ダイアログで確定したキー。
+	/// 設定ダイアログで確定したキー
 	bindings: Bindings,
-	/// キー設定の保存先を保護するための読み込み状態。
+	/// キー設定の保存先を保護するための読み込み状態
 	can_bind: bool,
-	/// ツリーとペインの境界位置。
+	/// ツリーとペインの境界位置
 	split: split::Split,
-	/// アドレス欄からの移動先の確認状態。
+	/// アドレス欄からの移動先の確認状態
 	navigation: address::Navigation,
-	/// 複数面のとき、操作中の面を示す細い帯。
+	/// 複数面のとき、操作中の面を示す細い帯
 	accent: HWND,
-	/// タブに重ねる閉じるボタン。
+	/// タブに重ねる閉じるボタン
 	close_button: HWND,
-	/// 閉じるボタンが指す面とタブの識別子。
+	/// 閉じるボタンが指す面とタブの識別子
 	hover: Option<(usize, u64)>,
-	/// タブを押した時点の操作対象。
+	/// タブを押した時点の操作対象
 	tab_drag: Option<tabs::Drag>,
-	/// 移動先の挿入位置を示す縦線。
+	/// 移動先の挿入位置を示す縦線
 	tab_marker: HWND,
-	/// ロックの読み込み失敗時は既存の設定を保護する。
+	/// ロックの読み込み失敗時は既存の設定を保護する
 	can_lock: bool,
-	/// 子の所有者。
+	/// 子の所有者
 	frame: Frame,
-	/// ボタンが借用する画像を親の破棄後に解放します。
+	/// ボタンが借用する画像を親の破棄後に解放します
 	_tool_icons: Option<tools::Tools>,
-	/// 作業・同期セットのボタンが借用する画像です。
+	/// 作業・同期セットのボタンが借用する画像です
 	_set_icons: tools::Tools<5>,
-	/// フィールドの破棄順により親と子より長くアイコンを保持します。
+	/// フィールドの破棄順により親と子より長くアイコンを保持します
 	icons: Option<icons::Icons>,
-	/// シェル画像の取得とタブへの割り当てが両方成功した場合だけ真です。
+	/// シェル画像の取得とタブへの割り当てが両方成功した場合だけ真です
 	tab_images: bool,
-	/// 共通欄の見出し。
+	/// 共通欄の見出し
 	labels: [HWND; 3],
-	/// 読み込めない設定への書き込みを防ぐ状態。
+	/// 読み込めない設定への書き込みを防ぐ状態
 	can_save: bool,
-	/// 配置変更と配色切替のアイコンボタン群。
+	/// 配置変更と配色切替のアイコンボタン群
 	tools: Vec<HWND>,
-	/// ツールバンドが所有するバスケットのヒントです。
+	/// ツールバンドが所有するバスケットのヒントです
 	basket_hint: HWND,
-	/// ツールバンドが所有する Base64 の文字ボタン。
+	/// ツールバンドが所有する Base64 の文字ボタン
 	base64: HWND,
-	/// 移動先を入力するアドレス欄。
+	/// 移動先を入力するアドレス欄
 	address: HWND,
-	/// 共有ツリー。
+	/// 共有ツリー
 	tree: HWND,
-	/// 共有ツリーの選択先。
+	/// 共有ツリーの選択先
 	paths: tree::Tree,
-	/// 最下部の状態欄。
+	/// 最下部の状態欄
 	status: HWND,
-	/// 列挙済みドライブのボタン。
+	/// 列挙済みドライブのボタン
 	drives: Vec<HWND>,
-	/// 割当変更ごとにドライブ文字、次に取得できた画像を受信する経路。
+	/// 割当変更ごとにドライブ文字、次に取得できた画像を受信する経路
 	mask: Receiver<DriveBar>,
-	/// 非表示も含むペイン。
+	/// 非表示も含むペイン
 	panes: Vec<Pane>,
-	/// 保存対象の面数と配置方向。
+	/// 保存対象の面数と配置方向
 	layout: Layout,
-	/// 操作対象の位置。
+	/// 操作対象の位置
 	active: usize,
-	/// 読み取り要求と結果の窓口。
+	/// 読み取り要求と結果の窓口
 	scanner: Scanner,
 }
 
-/// 同じ割当順でワーカーから順に届くドライブ文字と画像です。
+/// 同じ割当順でワーカーから順に届くドライブ文字と画像です
 struct DriveBar {
-	/// ドライブ文字の番号と OS の種別。文字の通知時は未照会の 0 です。
+	/// ドライブ文字の番号と OS の種別。文字の通知時は未照会の 0 です
 	items: Vec<(usize, u32)>,
-	/// 初回は None で文字だけを表示し、画像を取得できた場合だけ再通知します。
+	/// 初回は None で文字だけを表示し、画像を取得できた場合だけ再通知します
 	icons: Option<icons::Icons>,
 }
 
 //------------------------------------------------------------------------------
-/** ボタン番号 id をドライブ直下に変換します。未割り当て文字による表示順のずれを避け、範囲外は除外します。 */
+/** ボタン番号 id をドライブ直下に変換します。未割り当て文字による表示順のずれを避け、範囲外は除外します */
 //------------------------------------------------------------------------------
 fn drive_root(id: usize) -> Option<PathBuf> {
 	let offset = id.checked_sub(DRIVE).filter(|&n| n < 26)?;
@@ -324,10 +324,10 @@ fn drive_root(id: usize) -> Option<PathBuf> {
 
 //------------------------------------------------------------------------------
 /**
- * ワーカーで割当済みのドライブ文字を先に通知し、その後で各ドライブの種類を調べます。
+ * ワーカーで割当済みのドライブ文字を先に通知し、その後で各ドライブの種類を調べます
  *
  * `mask` は一回の照会で取得した割当ビットです。A を 0 として `kind` に渡し、
- * `tx` に通知した順と同じ順で番号と種別を返します。画面の終了で通知できなければ照会せず None を返します。
+ * `tx` に通知した順と同じ順で番号と種別を返します。画面の終了で通知できなければ照会せず None を返します
  */
 //------------------------------------------------------------------------------
 fn drive_types(
@@ -356,28 +356,28 @@ fn drive_types(
 /**
  * 専用ワーカーで割当を確認し、変更時だけ文字と画像を tx へ順番に送ります。
  * wake は構成変更通知を一件にまとめ、取りこぼしは低頻度のビット照会で補います。
- * 照会失敗時は既存表示を保ち、画面終了でどちらかの経路が切れたら終了します。
+ * 照会失敗時は既存表示を保ち、画面終了でどちらかの経路が切れたら終了します
  */
 //------------------------------------------------------------------------------
 fn monitor_drives(tx: mpsc::SyncSender<DriveBar>, wake: Receiver<()>) {
 	use std::time::Duration;
 	let mut previous = 0;
-	// 同時に複数のワーカーを起動せず、割当順と画像の対応を維持する。
+	// 同時に複数のワーカーを起動せず、割当順と画像の対応を維持する
 	loop {
-		// SAFETY: OS のビットマスクを値で取得し、UI 資源には触れない。
+		// SAFETY: OS のビットマスクを値で取得し、UI 資源には触れない
 		let mask = unsafe { GetLogicalDrives() } & 0x03ff_ffff;
-		// 失敗時のゼロを全ドライブの取り外しとして扱わない。
+		// 失敗時のゼロを全ドライブの取り外しとして扱わない
 		if mask != 0 && mask != previous {
-			// 文字を先に渡してから種別を照会し、受信側が終了したら待機しない。
+			// 文字を先に渡してから種別を照会し、受信側が終了したら待機しない
 			let Some(items) = drive_types(mask, &tx, |index| {
 				let root = wide(&format!("{}:\\", char::from(b'A' + index as u8)));
-				// SAFETY: 終端付きのドライブルートを同期照会中だけ渡す。
+				// SAFETY: 終端付きのドライブルートを同期照会中だけ渡す
 				unsafe { GetDriveTypeW(root.as_ptr()) }
 			}) else {
 				return;
 			};
 			previous = mask;
-			// 画像が取得できなければ文字の状態で使えるようにする。
+			// 画像が取得できなければ文字の状態で使えるようにする
 			if let Ok(icons) = icons::load(&items)
 				&& tx
 					.send(DriveBar {
@@ -389,7 +389,7 @@ fn monitor_drives(tx: mpsc::SyncSender<DriveBar>, wake: Receiver<()>) {
 				return;
 			}
 		}
-		// 通知がない場合はドライブ文字の変化だけを確認する。
+		// 通知がない場合はドライブ文字の変化だけを確認する
 		if let Err(mpsc::RecvTimeoutError::Disconnected) = wake.recv_timeout(Duration::from_secs(5))
 		{
 			return;
@@ -399,40 +399,40 @@ fn monitor_drives(tx: mpsc::SyncSender<DriveBar>, wake: Receiver<()>) {
 
 //------------------------------------------------------------------------------
 /**
- * 表示専用文字列を末尾 NUL 付き UTF-16 に変換します。
+ * 表示専用文字列を末尾 NUL 付き UTF-16 に変換します
  *
  * # Arguments
  *
- * text は呼び出し中だけ借用します。
+ * text は呼び出し中だけ借用します
  *
  * # Returns
  *
- * 所有バッファを返します。操作対象の復元には使いません。
+ * 所有バッファを返します。操作対象の復元には使いません
  */
 //------------------------------------------------------------------------------
 fn wide(text: &str) -> Vec<u16> {
 	text.encode_utf16().chain([0]).collect()
 }
 
-/// 起動スレッドで読み取った表示設定です。
+/// 起動スレッドで読み取った表示設定です
 pub(super) struct Initial {
-	/// アプリケーション全体の初期配色です。
+	/// アプリケーション全体の初期配色です
 	pub dark: bool,
-	/// 起動時の ZIP 設定。読取失敗時は未指定です。
+	/// 起動時の ZIP 設定。読取失敗時は未指定です
 	pub zip: Option<crate::zip_settings::ZipSettings>,
-	/// 通常時の外寸と最大化状態。
+	/// 通常時の外寸と最大化状態
 	pub size: WindowSize,
-	/// テキスト編集画面の外寸と最大化状態。未作成または読取失敗時は未指定です。
+	/// テキスト編集画面の外寸と最大化状態。未作成または読取失敗時は未指定です
 	pub editor_size: Option<WindowSize>,
-	/// 一覧の上限。読取失敗時は未指定です。
+	/// 一覧の上限。読取失敗時は未指定です
 	pub limit: Option<usize>,
-	/// 読み込んだお気に入り。破損時は変更を禁止します。
+	/// 読み込んだお気に入り。破損時は変更を禁止します
 	pub favorites: Option<crate::favorites::Favorites>,
-	/// 読み込みに成功した作業セットと表示用の選択名です。
+	/// 読み込みに成功した作業セットと表示用の選択名です
 	pub sets: Option<crate::worksets::Catalog>,
 }
 
-/// 起動側が終了後に保存する配置、タブ、キー、フォントと表示設定です。
+/// 起動側が終了後に保存する配置、タブ、キー、フォントと表示設定です
 type Session = (
 	Layout,
 	Vec<LockedTab>,
@@ -451,25 +451,25 @@ type Session = (
 
 //------------------------------------------------------------------------------
 /**
- * 画面を開いて通知を配送し、終了時に所有資源を返します。
+ * 画面を開いて通知を配送し、終了時に所有資源を返します
  *
  * # Arguments
  *
  * path は開始フォルダの絶対パス、layout は開始時の配置、can_save は設定の保存可否です。
  * initial は主画面とテキスト編集画面の外寸、最大化状態、表示上限、作業セット、お気に入り、ZIP 設定です。
- * locked、keys と font は復元対象で、読み込み失敗時は None です。
+ * locked、keys と font は復元対象で、読み込み失敗時は None です
  *
  * # Returns
  *
  * 通常終了時に最終配置、ロック済みタブ、キー設定、文字サイズ、両画面の外寸と最大化状態、
  * 表示上限と ZIP 設定を返します。編集画面を開かなかった場合は起動時の指定を保ちます。
- * 更新の実行を承認した場合だけ、設定保存後に起動する検証済みインストーラーも返します。承認済みの設定復元は通常保存後に適用します。
+ * 更新の実行を承認した場合だけ、設定保存後に起動する検証済みインストーラーも返します。承認済みの設定復元は通常保存後に適用します
  *
  * # Errors
  *
  * 初期化やメッセージ処理の失敗時は画面を閉じます。列挙・ファイル操作のエラーは画面内に表示します。
  * 通常の終了要求では受理済みのファイル操作、作業セットの選択保存と
- * クリップボードの終了処理を非同期で監視します。
+ * クリップボードの終了処理を非同期で監視します
  *
  * # Notes
  *
@@ -478,7 +478,7 @@ type Session = (
  * ツリーの標準メニューは表示中の一覧やタブを切り替えず、対象を確定して依頼します。
  * ドライブの接続変更、種別と画像は別スレッドで照会し、待機中も割当済みの文字から移動できます。
  * 比較画面は独立した読み取り要求を持ち、主画面終了時には完了を待たず中止します。
- * 編集画面の入力は一覧から隔離し、保存中や未保存変更の破棄取消時は主画面を維持します。
+ * 編集画面の入力は一覧から隔離し、保存中や未保存変更の破棄取消時は主画面を維持します
  */
 //------------------------------------------------------------------------------
 pub(super) fn run(
@@ -529,19 +529,19 @@ pub(super) fn run(
 	let mut closing = false;
 	let file_images = file_icons::Loader::new().ok();
 	let mut jobs = file_job::Jobs::new(ui.frame.handle);
-	// 転送処理の完了を待たずにファイルや端末を開く。専用 STA は必要になった時点で生成する。
+	// 転送処理の完了を待たずにファイルや端末を開く。専用 STA は必要になった時点で生成する
 	let mut opening = file_job::Jobs::new(ui.frame.handle);
 	let mut hex_editor = None;
 	let mut basket = None;
 	let mut backup = backup::Task::default();
 	let mut viewer = None;
-	// 起動後の接続変更も初回と同じワーカーへ集約する。
+	// 起動後の接続変更も初回と同じワーカーへ集約する
 	let (drive_wake, wake) = mpsc::sync_channel(1);
 	std::thread::Builder::new()
 		.name("drives".into())
 		.spawn(move || monitor_drives(tx, wake))?;
 	let window = ui.frame.handle;
-	// 保存と復元に同じ作業領域座標を使い、タスクバーによる位置ずれを防ぐ。
+	// 保存と復元に同じ作業領域座標を使い、タスクバーによる位置ずれを防ぐ
 	if let Some((left, top)) = size.position {
 		let placement = wm::WINDOWPLACEMENT {
 			length: size_of::<wm::WINDOWPLACEMENT>() as u32,
@@ -554,9 +554,9 @@ pub(super) fn run(
 			},
 			..Default::default()
 		};
-		// SAFETY: UI スレッドの未表示の主画面へ検証済みの矩形を渡す。画面外の位置は Windows が補正する。
+		// SAFETY: UI スレッドの未表示の主画面へ検証済みの矩形を渡す。画面外の位置は Windows が補正する
 		frame::check(unsafe { wm::SetWindowPlacement(window, &raw const placement) })?;
-	// 旧形式の位置は Windows に任せ、外寸だけを復元する。
+	// 旧形式の位置は Windows に任せ、外寸だけを復元する
 	} else if size != WindowSize::INITIAL {
 		// SAFETY: UI スレッドが所有する未表示の親に検証済みの寸法を指定する
 		frame::check(unsafe {
@@ -625,7 +625,7 @@ pub(super) fn run(
 		}
 		// 既に受信した終了要求に対して新たな作業を開始しない
 		if result == 0 {
-			// 閉じる操作では編集中の双方を維持できるよう、破棄前に確認する。
+			// 閉じる操作では編集中の双方を維持できるよう、破棄前に確認する
 			if msg.wParam == 0 && !begin_close(&mut ui, &mut jobs, &mut hex_editor) {
 				installer = None;
 				continue;
@@ -667,7 +667,7 @@ pub(super) fn run(
 		// 捕捉中は境界操作を優先し、入力欄では通常の文字入力を維持する
 		if editor::native_loop(&ui, &msg) {
 			DURING_DISPATCH.set(Some(ui));
-			// SAFETY: 枠のドラッグ中に同期配送される WM_SIZE へ所有権を一時的に移す。
+			// SAFETY: 枠のドラッグ中に同期配送される WM_SIZE へ所有権を一時的に移す
 			unsafe {
 				wm::TranslateMessage(&msg);
 				wm::DispatchMessageW(&msg);
@@ -729,7 +729,7 @@ pub(super) fn run(
 			}
 			LISTING_READY if msg.hwnd.is_null() => {
 				poll(&mut ui)?;
-				// アドレス移動直後の保存を次のタイマーまで取りこぼさないよう監視を切り替える。
+				// アドレス移動直後の保存を次のタイマーまで取りこぼさないよう監視を切り替える
 				if !closing {
 					live.poll(&mut ui, true)?;
 				}
@@ -737,7 +737,7 @@ pub(super) fn run(
 			frame::DEVICES if msg.hwnd == window && !closing => {
 				let _ = drive_wake.try_send(());
 			}
-			// 標準ツリーの右ドラッグ判定による入力の取り込みを避け、ボタンを離した位置を使う。
+			// 標準ツリーの右ドラッグ判定による入力の取り込みを避け、ボタンを離した位置を使う
 			wm::WM_RBUTTONDOWN | wm::WM_RBUTTONDBLCLK if msg.hwnd == ui.tree => continue,
 			_ if !closing
 				&& ((msg.message == wm::WM_RBUTTONUP && msg.hwnd == ui.tree)
@@ -745,8 +745,8 @@ pub(super) fn run(
 						&& msg.hwnd == window
 						&& msg.wParam as HWND == ui.tree)) =>
 			{
-				// 右クリック先を複製し、後から変化する選択や一覧を参照しない。
-				// 実項目のない位置では一覧のメニューにも転送しない。
+				// 右クリック先を複製し、後から変化する選択や一覧を参照しない
+				// 実項目のない位置では一覧のメニューにも転送しない
 				if let Some((path, point)) =
 					ui.paths
 						.menu_target(ui.tree, msg.lParam, msg.message == wm::WM_RBUTTONUP)
@@ -755,11 +755,11 @@ pub(super) fn run(
 				}
 			}
 			frame::CONTEXT if msg.hwnd == window && !closing => {
-				// 右クリックでは作業ペインを移動せず、押されたボタンのルートだけを確定する。
+				// 右クリックでは作業ペインを移動せず、押されたボタンのルートだけを確定する
 				if ui.drives.contains(&(msg.wParam as HWND)) {
-					// SAFETY: 主画面が保持する同一スレッドのドライブボタンに限定して番号を読む。
+					// SAFETY: 主画面が保持する同一スレッドのドライブボタンに限定して番号を読む
 					let id = unsafe { wm::GetDlgCtrlID(msg.wParam as HWND) };
-					// 破棄済みなどで番号が無効なら処理しない。
+					// 破棄済みなどで番号が無効なら処理しない
 					if let Some(root) = drive_root(id as usize) {
 						let request = file_job::Request {
 							id: file_job::DRIVE_MENU,
@@ -786,18 +786,18 @@ pub(super) fn run(
 				)?;
 			}
 			frame::COMMAND if msg.hwnd == window => {
-				// 主画面の終了待ち中は新しい変換画面を開かない。
+				// 主画面の終了待ち中は新しい変換画面を開かない
 				if closing && favorite_menu::handles(msg.wParam) {
 					continue;
 				}
-				// 起動時の照会と同じ経路で再確認する。
+				// 起動時の照会と同じ経路で再確認する
 				if msg.wParam == UPDATE_CHECK && !closing {
 					updates.check(&mut ui)?;
 					continue;
 				}
 				// 変換操作をファイルの起動処理から切り離す
 				if msg.wParam == BASE64 {
-					// 起動失敗をステータス欄に表示し、主画面の操作を続ける。
+					// 起動失敗をステータス欄に表示し、主画面の操作を続ける
 					if !closing && base64_dialog::open(&ui).is_err() {
 						let message = ui.layout.language.labels().base64_open_failed;
 						status::notice(&mut ui, message)?;
@@ -816,17 +816,17 @@ pub(super) fn run(
 					}
 					continue;
 				}
-				// ファイルメニューからも現在のタブの場所を起動時点で確定する。
+				// ファイルメニューからも現在のタブの場所を起動時点で確定する
 				if matches!(msg.wParam, COMMAND_PROMPT | POWERSHELL) {
-					// 終了待ちの間は外部プロセスの起動を受け付けない。
+					// 終了待ちの間は外部プロセスの起動を受け付けない
 					if !closing {
 						console::open(&mut ui, &mut opening, msg.wParam)?;
 					}
 					continue;
 				}
-				// テキスト編集の起動対象をこの時点の操作ペインで確定する。
+				// テキスト編集の起動対象をこの時点の操作ペインで確定する
 				if msg.wParam == crate::shortcuts::EDITOR {
-					// 終了待ちの間は新しい編集を受け付けない。
+					// 終了待ちの間は新しい編集を受け付けない
 					if !closing {
 						open_editor(&mut ui)?;
 					}
@@ -848,7 +848,7 @@ pub(super) fn run(
 					}
 					continue;
 				}
-				// メニューからの終了もウィンドウを閉じる操作と同じ条件で受け付ける。
+				// メニューからの終了もウィンドウを閉じる操作と同じ条件で受け付ける
 				if msg.wParam == EXIT && !begin_close(&mut ui, &mut jobs, &mut hex_editor) {
 					continue;
 				}
@@ -924,10 +924,10 @@ pub(super) fn run(
 				if !closing {
 					archive_dialog::poll(&mut ui);
 					previews.poll(&mut ui, &mut viewer, &mut opening);
-					// 検証と確認を終えたら通常の終了経路で未保存の変更を確認する。
+					// 検証と確認を終えたら通常の終了経路で未保存の変更を確認する
 					if let Some(verified) = updates.poll(&mut ui)? {
 						installer = Some(verified);
-						// SAFETY: 現在の UI スレッドに値だけの終了要求を投入する。
+						// SAFETY: 現在の UI スレッドに値だけの終了要求を投入する
 						unsafe { wm::PostQuitMessage(0) };
 					}
 				}
@@ -1011,13 +1011,13 @@ pub(super) fn run(
 						}
 					// 端末は現在の一覧を起点にする
 					} else if matches!(id, COMMAND_PROMPT | POWERSHELL) {
-						// 一覧にフォーカスがあるときだけ、メニューと同じ起動処理を使う。
+						// 一覧にフォーカスがあるときだけ、メニューと同じ起動処理を使う
 						if !closing {
 							console::open(&mut ui, &mut opening, id)?;
 						}
 					// 文字入力中はエディター起動キーを横取りしない
 					} else if id == crate::shortcuts::EDITOR {
-						// 一覧での押下を受け付け、終了待ちの場合は起動しない。
+						// 一覧での押下を受け付け、終了待ちの場合は起動しない
 						if !closing {
 							open_editor(&mut ui)?;
 						}
@@ -1075,35 +1075,35 @@ pub(super) fn run(
 /**
  * UI スレッドで現在のペインから編集対象を一件または二件確定し、表示順で渡します。
  * フォルダを含む選択や件数が範囲外の場合は案内を表示し、既存の編集を維持します。
- * UI の更新に失敗した場合はエラーを返します。
+ * UI の更新に失敗した場合はエラーを返します
  */
 //------------------------------------------------------------------------------
 fn open_editor(ui: &mut Screen) -> io::Result<()> {
 	let pane = &ui.panes[ui.active];
-	// SAFETY: UI スレッドが所有する一覧に対し、選択件数だけを同期照会する。
+	// SAFETY: UI スレッドが所有する一覧に対し、選択件数だけを同期照会する
 	let count = unsafe { wm::SendMessageW(pane.list, cc::LVM_GETSELECTEDCOUNT, 0, 0) };
 	let labels = ui.layout.language.labels();
-	// 全選択などでは一覧の行を取得せずに案内する。
+	// 全選択などでは一覧の行を取得せずに案内する
 	if !(1..=2).contains(&count) {
 		return status::notice(ui, labels.editor_select);
 	}
 	let folder = &pane.tabs[pane.current].path;
 	let indices = list::selected_indices(pane);
 	let mut paths = Vec::with_capacity(indices.len());
-	// すべての選択位置を確認してから、編集中のウィンドウへ起動要求を送る。
+	// すべての選択位置を確認してから、編集中のウィンドウへ起動要求を送る
 	for index in indices {
-		// フォルダや既に表示対象から消えた行を含む選択は受け付けない。
+		// フォルダや既に表示対象から消えた行を含む選択は受け付けない
 		let Some(entry) = pane.entries.get(index).filter(|entry| !entry.is_dir) else {
 			return status::notice(ui, labels.editor_select);
 		};
 		paths.push(folder.join(&entry.name));
 	}
-	// 件数と選択行が一致しない場合は不完全な対象を渡さない。
+	// 件数と選択行が一致しない場合は不完全な対象を渡さない
 	if paths.len() != count as usize {
 		return status::notice(ui, labels.editor_select);
 	}
 	status::clear_notice(ui);
-	// 起動に失敗しても一覧と既存の編集画面を操作できるようにする。
+	// 起動に失敗しても一覧と既存の編集画面を操作できるようにする
 	match editor::open(ui, paths) {
 		Ok(()) => Ok(()),
 		Err(error) => status::notice(ui, &format!("{} ({error})", labels.ed_bad)),
@@ -1114,7 +1114,7 @@ fn open_editor(ui: &mut Screen) -> io::Result<()> {
 /**
  * UI スレッドで主画面と編集画面の終了可否を確定します。
  * jobs が貼り付け中なら終了を予約せず、画面とワーカーを維持したまま偽を返します。
- * いずれかが保存中か、変更の破棄が取り消された場合は偽を返し、両方の編集状態を保持します。
+ * いずれかが保存中か、変更の破棄が取り消された場合は偽を返し、両方の編集状態を保持します
  */
 //------------------------------------------------------------------------------
 fn begin_close(
@@ -1122,12 +1122,12 @@ fn begin_close(
 	jobs: &mut file_job::Jobs,
 	hex_editor: &mut Option<hex::Editor>,
 ) -> bool {
-	// 終了待ちに入るとファイルを開けなくなるため、転送中は通常の操作を継続する。
+	// 終了待ちに入るとファイルを開けなくなるため、転送中は通常の操作を継続する
 	if jobs.pasting() {
 		jobs.notify_exit_blocked(ui);
 		return false;
 	}
-	// 両方の終了条件が成立するまでは編集状態を破棄しない。
+	// 両方の終了条件が成立するまでは編集状態を破棄しない
 	if !sync_set::can_close(ui)
 		|| !html_editor::can_close(ui)
 		|| !pdf_viewer::can_close(ui)
@@ -1146,15 +1146,15 @@ fn begin_close(
 
 //------------------------------------------------------------------------------
 /**
- * 表示先を更新し、古い一覧を操作できなくします。
+ * 表示先を更新し、古い一覧を操作できなくします
  *
  * # Arguments
  *
- * pane は UI スレッドの対象ペインです。
+ * pane は UI スレッドの対象ペインです
  *
  * # Errors
  *
- * 世代枯渇または一覧更新失敗時は処理を中止し、画面を終了します。
+ * 世代枯渇または一覧更新失敗時は処理を中止し、画面を終了します
  */
 //------------------------------------------------------------------------------
 fn reload(pane: &mut Pane, language: Language) -> io::Result<()> {
@@ -1165,7 +1165,7 @@ fn reload(pane: &mut Pane, language: Language) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで古い列挙要求と末尾・選択行表示の予約を破棄して再列挙します。世代枯渇時は更新せずエラーを返します。 */
+/** UI スレッドで古い列挙要求と末尾・選択行表示の予約を破棄して再列挙します。世代枯渇時は更新せずエラーを返します */
 //------------------------------------------------------------------------------
 fn advance(pane: &mut Pane) -> io::Result<()> {
 	pane.key.generation = pane
@@ -1186,7 +1186,7 @@ fn advance(pane: &mut Pane) -> io::Result<()> {
 //------------------------------------------------------------------------------
 /**
  * UI スレッドでコピー先 folder を開いている各ペインに、確定した copies の照合を予約します。
- * 列挙と出力名は共有し、貼り付け時は出力の最終行を選択し、書庫作成では元の選択を保ちます。世代枯渇時はエラーを返します。
+ * 列挙と出力名は共有し、貼り付け時は出力の最終行を選択し、書庫作成では元の選択を保ちます。世代枯渇時はエラーを返します
  */
 //------------------------------------------------------------------------------
 fn copied(
@@ -1195,7 +1195,7 @@ fn copied(
 	copies: transfer::Copies,
 ) -> io::Result<()> {
 	let copies = Rc::new(copies);
-	// コピー中に移動したペインへは末尾表示を予約しない。
+	// コピー中に移動したペインへは末尾表示を予約しない
 	for pane in panes
 		.iter_mut()
 		.filter(|p| p.tabs[p.current].path == folder)
@@ -1209,21 +1209,21 @@ fn copied(
 //------------------------------------------------------------------------------
 /**
  * UI スレッドで保留中の列挙を投入し、今回受理した要求を同じパス・移動元のペインで共有します。
- * panes の各宛先には独自の世代を記録します。request が偽を返した要求は保留します。
+ * panes の各宛先には独自の世代を記録します。request が偽を返した要求は保留します
  */
 //------------------------------------------------------------------------------
 fn submit_listings(panes: &mut [Pane], mut request: impl FnMut(Key, PathBuf, &Pane) -> bool) {
-	// 各ペインの未送信要求を調べ、受理された要求だけを同一パスへ割り当てる。
+	// 各ペインの未送信要求を調べ、受理された要求だけを同一パスへ割り当てる
 	for index in 0..panes.len() {
 		let (earlier, current_and_later) = panes.split_at_mut(index);
 		let (current, later) = current_and_later.split_at_mut(1);
 		let pane = &mut current[0];
 		let path = &pane.tabs[pane.current].path;
-		// 列挙が受理された場合は保留を解除して、結果を現在の世代に結び付ける。
+		// 列挙が受理された場合は保留を解除して、結果を現在の世代に結び付ける
 		if pane.pending && request(pane.key, path.clone(), pane) {
 			pane.pending = false;
 			pane.request = Some((pane.key, pane.key));
-			// 表示上限に達したときの優先項目が異なるペインには別の列挙結果を使う。
+			// 表示上限に達したときの優先項目が異なるペインには別の列挙結果を使う
 			for sibling in earlier.iter_mut().chain(later).filter(|other| {
 				other.pending
 					&& other.tabs[other.current].path == *path
@@ -1237,7 +1237,7 @@ fn submit_listings(panes: &mut [Pane], mut request: impl FnMut(Key, PathBuf, &Pa
 }
 
 //------------------------------------------------------------------------------
-/** UI の未送信要求を列挙ワーカーへ渡します。表示上限に達しても移動元やコピー結果を優先し、満杯時は次回に回します。 */
+/** UI の未送信要求を列挙ワーカーへ渡します。表示上限に達しても移動元やコピー結果を優先し、満杯時は次回に回します */
 //------------------------------------------------------------------------------
 fn queue_listings(ui: &mut Screen) {
 	submit_listings(&mut ui.panes, |key, path, pane| {
@@ -1260,15 +1260,15 @@ fn queue_listings(ui: &mut Screen) {
 //------------------------------------------------------------------------------
 /**
  * 列挙を待たずに要求を送り、現行世代の結果と、コピー先または親への移動元の表示指定を反映します。
- * 通常の一覧更新ではアドレス欄の入力や移動要求を保持します。
+ * 通常の一覧更新ではアドレス欄の入力や移動要求を保持します
  *
  * # Arguments
  *
- * ui は列挙完了、ファイル操作完了またはタイマーの通知を受けた画面です。
+ * ui は列挙完了、ファイル操作完了またはタイマーの通知を受けた画面です
  *
  * # Errors
  *
- * コントロール更新失敗時は表示を中止します。読込失敗時は対象だけ空にします。
+ * コントロール更新失敗時は表示を中止します。読込失敗時は対象だけ空にします
  */
 //------------------------------------------------------------------------------
 fn poll(ui: &mut Screen) -> io::Result<()> {
@@ -1303,7 +1303,7 @@ fn poll(ui: &mut Screen) -> io::Result<()> {
 			// 失敗した場所に直前のファイルを表示しない
 			match &result {
 				Ok(entries) => {
-					// 空の一覧に一画面を超える件数をコピーしたときも最終行まで移動する。
+					// 空の一覧に一画面を超える件数をコピーしたときも最終行まで移動する
 					if pane.order.is_empty()
 						&& copies.is_none()
 						&& pane.tabs[pane.current].previous.is_none()
@@ -1344,7 +1344,7 @@ fn poll(ui: &mut Screen) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで新しい一覧の name に対応するフォルダを選択します。消失時は未選択のまま、部品操作の失敗は返します。 */
+/** UI スレッドで新しい一覧の name に対応するフォルダを選択します。消失時は未選択のまま、部品操作の失敗は返します */
 //------------------------------------------------------------------------------
 fn reveal_folder(pane: &Pane, name: &std::ffi::OsStr) -> io::Result<()> {
 	let row = pane.order.iter().position(|&index| {
@@ -1359,7 +1359,7 @@ fn reveal_folder(pane: &Pane, name: &std::ffi::OsStr) -> io::Result<()> {
 	});
 	let Some(row) = row else { return Ok(()) };
 	context::select(pane.list, row, cc::LVIS_SELECTED | cc::LVIS_FOCUSED)?;
-	// SAFETY: UI スレッドが所有する一覧へ、表示順を確定した有効な行番号を同期送信する。
+	// SAFETY: UI スレッドが所有する一覧へ、表示順を確定した有効な行番号を同期送信する
 	unsafe {
 		wm::SendMessageW(pane.list, cc::LVM_SETSELECTIONMARK, 0, row as isize);
 		wm::SendMessageW(pane.list, cc::LVM_ENSUREVISIBLE, row, 0);
@@ -1369,23 +1369,23 @@ fn reveal_folder(pane: &Pane, name: &std::ffi::OsStr) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * ボタンとメニューを同じ処理へ振り分けます。
+ * ボタンとメニューを同じ処理へ振り分けます
  *
  * # Arguments
  *
- * ui は操作開始時の画面、id は操作番号です。
+ * ui は操作開始時の画面、id は操作番号です
  *
  * # Returns
  *
- * 終了操作の場合だけ真です。
+ * 終了操作の場合だけ真です
  *
  * # Errors
  *
- * 表示変更に失敗した場合は UI ループへ報告します。
+ * 表示変更に失敗した場合は UI ループへ報告します
  */
 //------------------------------------------------------------------------------
 fn command(ui: &mut Screen, id: usize) -> io::Result<bool> {
-	// 情報を確認した後も選択中のタブと一覧をそのまま使う。
+	// 情報を確認した後も選択中のタブと一覧をそのまま使う
 	if id == ABOUT {
 		workset_dialog::about(ui)?;
 		return Ok(false);
@@ -1490,7 +1490,7 @@ fn command(ui: &mut Screen, id: usize) -> io::Result<bool> {
 			tabs::travel(p, id == toolbox::FORWARD, ui.layout.language)?
 		}
 		1 => {
-			// ルートとロックタブの枚数上限では、現在の選択に触れない。
+			// ルートとロックタブの枚数上限では、現在の選択に触れない
 			let Some(parent) = path.parent() else {
 				return Ok(false);
 			};
@@ -1499,7 +1499,7 @@ fn command(ui: &mut Screen, id: usize) -> io::Result<bool> {
 				p.return_folder = path.file_name().map(ToOwned::to_owned);
 			}
 		}
-		// F5 の再列挙まで元の一覧を残し、結果との照合で選択を復元する。
+		// F5 の再列挙まで元の一覧を残し、結果との照合で選択を復元する
 		2 => {
 			advance(p)?;
 			p.reveal_selection = true;
@@ -1523,7 +1523,7 @@ fn command(ui: &mut Screen, id: usize) -> io::Result<bool> {
 			}
 		}
 		_ => {
-			// ドライブ以外の未処理通知では表示を変更しない。
+			// ドライブ以外の未処理通知では表示を変更しない
 			let Some(root) = drive_root(id) else {
 				return Ok(false);
 			};
@@ -1543,15 +1543,15 @@ fn command(ui: &mut Screen, id: usize) -> io::Result<bool> {
 
 //------------------------------------------------------------------------------
 /**
- * ネイティブ選択を対応するペインまたはツリーへ反映します。
+ * ネイティブ選択を対応するペインまたはツリーへ反映します
  *
  * # Arguments
  *
- * ui は現在の画面、msg は配送済みの入力です。
+ * ui は現在の画面、msg は配送済みの入力です
  *
  * # Errors
  *
- * 移動後の表示準備に失敗すると画面を終了します。
+ * 移動後の表示準備に失敗すると画面を終了します
  */
 //------------------------------------------------------------------------------
 fn input(ui: &mut Screen, msg: &wm::MSG) -> io::Result<()> {
@@ -1615,7 +1615,7 @@ fn input(ui: &mut Screen, msg: &wm::MSG) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** 更新時刻をローカル日時へ変換し、取得不能または範囲外なら空欄を返します。 */
+/** 更新時刻をローカル日時へ変換し、取得不能または範囲外なら空欄を返します */
 //------------------------------------------------------------------------------
 fn timestamp(time: Option<std::time::SystemTime>) -> String {
 	use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -1655,12 +1655,12 @@ fn timestamp(time: Option<std::time::SystemTime>) -> String {
 }
 
 thread_local! {
-	/// OS が独自の移動・サイズ変更ループに入っている間だけ画面の所有権を預けます。
+	/// OS が独自の移動・サイズ変更ループに入っている間だけ画面の所有権を預けます
 	static DURING_DISPATCH:std::cell::Cell<Option<Box<Screen>>>=const{std::cell::Cell::new(None)};
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで OS の通知処理から画面を回収します。所有権が失われた場合は処理を中止します。 */
+/** UI スレッドで OS の通知処理から画面を回収します。所有権が失われた場合は処理を中止します */
 //------------------------------------------------------------------------------
 fn resume() -> io::Result<Box<Screen>> {
 	DURING_DISPATCH
@@ -1669,14 +1669,14 @@ fn resume() -> io::Result<Box<Screen>> {
 }
 
 //------------------------------------------------------------------------------
-/** OS のサイズ変更ループでも所有画面を再配置します。再入時は通常のキューへ戻します。 */
+/** OS のサイズ変更ループでも所有画面を再配置します。再入時は通常のキューへ戻します */
 //------------------------------------------------------------------------------
 fn resize_now(window: HWND) -> bool {
 	dispatch_layout(window, false)
 }
 
 //------------------------------------------------------------------------------
-/** 編集画面のサイズまたはワーカー完了を同期処理します。画面の借用中は所有権を取り出せません。 */
+/** 編集画面のサイズまたはワーカー完了を同期処理します。画面の借用中は所有権を取り出せません */
 //------------------------------------------------------------------------------
 fn dispatch_layout(window: HWND, ready: bool) -> bool {
 	// 再入時は配送中の画面を重ねて借用しない
@@ -1719,7 +1719,7 @@ fn dispatch_layout(window: HWND, ready: bool) -> bool {
 }
 
 //------------------------------------------------------------------------------
-/** 破棄前の frame から通常時の外寸を取得します。最小化は復元せず、取得失敗時は保存を見送ります。 */
+/** 破棄前の frame から通常時の外寸を取得します。最小化は復元せず、取得失敗時は保存を見送ります */
 //------------------------------------------------------------------------------
 fn window_size(frame: &Frame) -> Option<WindowSize> {
 	let mut size = window_placement(frame)?;
@@ -1728,14 +1728,14 @@ fn window_size(frame: &Frame) -> Option<WindowSize> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで破棄前の frame の通常位置、外寸、最大化状態を取得します。失敗時は保存を見送ります。 */
+/** UI スレッドで破棄前の frame の通常位置、外寸、最大化状態を取得します。失敗時は保存を見送ります */
 //------------------------------------------------------------------------------
 fn window_placement(frame: &Frame) -> Option<WindowSize> {
 	placement_of(frame.handle)
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで所有する window の通常位置と外寸を返し、破棄中など取得に失敗したら None を返します。 */
+/** UI スレッドで所有する window の通常位置と外寸を返し、破棄中など取得に失敗したら None を返します */
 //------------------------------------------------------------------------------
 fn placement_of(window: HWND) -> Option<WindowSize> {
 	let mut placement = wm::WINDOWPLACEMENT {
@@ -1757,7 +1757,7 @@ fn placement_of(window: HWND) -> Option<WindowSize> {
 }
 
 //------------------------------------------------------------------------------
-/** 起動時と上限変更時に ui の全ペインの世代を更新し、同じパスの列挙を共有します。表示更新失敗時はエラーを返します。 */
+/** 起動時と上限変更時に ui の全ペインの世代を更新し、同じパスの列挙を共有します。表示更新失敗時はエラーを返します */
 //------------------------------------------------------------------------------
 fn reload_all(ui: &mut Screen) -> io::Result<()> {
 	// 列挙を全ペインで予約し、描画前にラベルを確定する
@@ -1769,7 +1769,7 @@ fn reload_all(ui: &mut Screen) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** 貼り付け先と切り取り元を表示中のペインだけを再照合します。対象不明の標準メニューでは全ペインを照合します。 */
+/** 貼り付け先と切り取り元を表示中のペインだけを再照合します。対象不明の標準メニューでは全ペインを照合します */
 //------------------------------------------------------------------------------
 fn reconcile(
 	ui: &mut Screen,

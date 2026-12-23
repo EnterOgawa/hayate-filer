@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: local.rs
- * - 概要: FTP 転送画面の受信とローカルファイルの完全削除をワーカーで処理します。
- * - バージョン: 01.00.00
+ * - 概要: FTP 転送画面の受信とローカルファイルの完全削除をワーカーで処理します
+ * - バージョン: 01.00.01
  * - 作成日: 2026/12/20
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -35,7 +35,7 @@ use super::{Entry, Labels, check_stop};
 use crate::win32::{rename, transfer};
 
 //------------------------------------------------------------------------------
-/** ローカル一覧の `metadata` から、削除前に照合する作成時刻と書き込み時刻を返します。 */
+/** ローカル一覧の `metadata` から、削除前に照合する作成時刻と書き込み時刻を返します */
 //------------------------------------------------------------------------------
 pub(super) fn revision(metadata: &Metadata) -> String {
 	format!(
@@ -48,7 +48,7 @@ pub(super) fn revision(metadata: &Metadata) -> String {
 //------------------------------------------------------------------------------
 /**
  * ワーカーが `folder` を操作終了まで改名されないように開き、親ハンドルを返します。
- * 再解析ポイントやフォルダ以外の対象は拒否し、子項目に触れません。
+ * 再解析ポイントやフォルダ以外の対象は拒否し、子項目に触れません
  */
 //------------------------------------------------------------------------------
 fn receive_directory(folder: &Path) -> io::Result<File> {
@@ -58,7 +58,7 @@ fn receive_directory(folder: &Path) -> io::Result<File> {
 		.custom_flags(win::FILE_FLAG_BACKUP_SEMANTICS | win::FILE_FLAG_OPEN_REPARSE_POINT)
 		.open(folder)?;
 	let metadata = directory.metadata()?;
-	// 親の差し替えで別のフォルダを操作しない。
+	// 親の差し替えで別のフォルダを操作しない
 	if !metadata.is_dir() || metadata.file_attributes() & win::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return Err(io::ErrorKind::InvalidInput.into());
 	}
@@ -68,7 +68,7 @@ fn receive_directory(folder: &Path) -> io::Result<File> {
 //------------------------------------------------------------------------------
 /**
  * 確認前に `path` の書き込み、改名、削除を排他し、ハンドルと属性を返します。
- * 再解析ポイントなどの通常ファイル以外や読み取り専用の項目は変更せず、`t` の案内か OS エラーを返します。
+ * 再解析ポイントなどの通常ファイル以外や読み取り専用の項目は変更せず、`t` の案内か OS エラーを返します
  */
 //------------------------------------------------------------------------------
 fn open_existing(path: &Path, t: &Labels) -> io::Result<(File, Metadata)> {
@@ -78,7 +78,7 @@ fn open_existing(path: &Path, t: &Labels) -> io::Result<(File, Metadata)> {
 		.custom_flags(win::FILE_FLAG_OPEN_REPARSE_POINT)
 		.open(path)?;
 	let metadata = file.metadata()?;
-	// パスを開く前の検査だけでは差し替えを見逃すため、開いた実体で判定する。
+	// パスを開く前の検査だけでは差し替えを見逃すため、開いた実体で判定する
 	if !metadata.is_file()
 		|| metadata.file_attributes()
 			& (win::FILE_ATTRIBUTE_REPARSE_POINT | win::FILE_ATTRIBUTE_DEVICE)
@@ -86,7 +86,7 @@ fn open_existing(path: &Path, t: &Labels) -> io::Result<(File, Metadata)> {
 	{
 		return Err(io::Error::new(io::ErrorKind::InvalidInput, t.ftp_unsafe));
 	}
-	// 変更のために既存の保護属性を解除しない。
+	// 変更のために既存の保護属性を解除しない
 	if metadata.permissions().readonly() {
 		return Err(io::ErrorKind::PermissionDenied.into());
 	}
@@ -96,7 +96,7 @@ fn open_existing(path: &Path, t: &Labels) -> io::Result<(File, Metadata)> {
 //------------------------------------------------------------------------------
 /**
  * ワーカーが `folder` 直下の選択行 `entry` を照合し、`confirm` で承認された実体だけを完全削除します。
- * `stop` による中止、確認拒否、対象の変化や削除失敗では元の項目を維持し、`t` の案内か原因を返します。
+ * `stop` による中止、確認拒否、対象の変化や削除失敗では元の項目を維持し、`t` の案内か原因を返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn delete(
@@ -107,13 +107,13 @@ pub(super) fn delete(
 	confirm: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
 	check_stop(stop)?;
-	// 親への移動、別ストリームやリンクを含む指定を操作対象にしない。
+	// 親への移動、別ストリームやリンクを含む指定を操作対象にしない
 	if entry.dir || entry.link || !entry.transferable || !rename::valid_name(entry.name.as_ref()) {
 		return Err(io::Error::new(io::ErrorKind::InvalidInput, t.ftp_unsafe));
 	}
 	let _directory = receive_directory(folder)?;
 	let (file, metadata) = open_existing(&folder.join(&entry.name), t)?;
-	// 一覧表示後にサイズや時刻が変わった場合は、確認前に停止する。
+	// 一覧表示後にサイズや時刻が変わった場合は、確認前に停止する
 	if entry.size != Some(metadata.len()) || entry.revision.as_ref() != Some(&revision(&metadata)) {
 		return Err(io::ErrorKind::AlreadyExists.into());
 	}
@@ -126,12 +126,12 @@ pub(super) fn delete(
 //------------------------------------------------------------------------------
 /**
  * 確認済みの対象または自分の作業ファイル `file` をハンドルで削除予約します。
- * 失敗時は OS エラーを返し、同じパスで削除を再試行しません。
+ * 失敗時は OS エラーを返し、同じパスで削除を再試行しません
  */
 //------------------------------------------------------------------------------
 fn discard(file: &File) -> io::Result<()> {
 	let info = win::FILE_DISPOSITION_INFO { DeleteFile: true };
-	// SAFETY: ワーカーが DELETE 権限で開いたハンドルと初期化済みの削除要求を同期処理中だけ渡す。
+	// SAFETY: ワーカーが DELETE 権限で開いたハンドルと初期化済みの削除要求を同期処理中だけ渡す
 	let result = unsafe {
 		win::SetFileInformationByHandle(
 			file.as_raw_handle(),
@@ -150,7 +150,7 @@ fn discard(file: &File) -> io::Result<()> {
  * `write` は受信中のみ作業ファイルを借用します。既知の `size` はバイト単位で照合し、
  * 同期後にも `stop` を確認します。成功時は完成名だけを残します。
  * 確定前の失敗・中止時は作成時のハンドルで削除を予約し、後始末に失敗したら `t` の案内に残存先を添えます。
- * 確定後の退避ファイルの削除失敗は、受信済みとして数えられるエラーで返します。
+ * 確定後の退避ファイルの削除失敗は、受信済みとして数えられるエラーで返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn receive(
@@ -167,7 +167,7 @@ pub(super) fn receive(
 		.filter(|name| rename::valid_name(name))
 		.ok_or(io::ErrorKind::InvalidInput)?;
 	let directory = receive_directory(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-	// 確認した実体を確定まで保持し、存在しない場合だけ新規受信とする。
+	// 確認した実体を確定まで保持し、存在しない場合だけ新規受信とする
 	let original = match open_existing(path, t) {
 		Ok((file, _)) => {
 			check_stop(stop)?;
@@ -179,7 +179,7 @@ pub(super) fn receive(
 	};
 	check_stop(stop)?;
 	let temp = path.with_file_name(transfer::work_name()?);
-	// 作成から改名・削除まで排他ハンドルを閉じず、同名の別ファイルへの差し替えを防ぐ。
+	// 作成から改名・削除まで排他ハンドルを閉じず、同名の別ファイルへの差し替えを防ぐ
 	let mut file = File::options()
 		.create_new(true)
 		.write(true)
@@ -187,7 +187,7 @@ pub(super) fn receive(
 		.share_mode(0)
 		.open(&temp)?;
 	let result = write(&mut file).and_then(|()| {
-		// サーバーが示したサイズと異なる受信結果を完成名で公開しない。
+		// サーバーが示したサイズと異なる受信結果を完成名で公開しない
 		if let Some(expected) = size
 			&& file.metadata()?.len() != expected
 		{
@@ -195,15 +195,15 @@ pub(super) fn receive(
 		}
 		file.sync_all()?;
 		check_stop(stop)?;
-		// 新規受信では転送中に同名項目が現れても上書きしない。
+		// 新規受信では転送中に同名項目が現れても上書きしない
 		let Some((old, saved)) = &original else {
 			return rename::rename_open_file(&file, &directory, name);
 		};
-		// 退避から確定または復元までは中断せず、全ての改名で他の同名項目を保護する。
+		// 退避から確定または復元までは中断せず、全ての改名で他の同名項目を保護する
 		rename::rename_open_file(old, &directory, saved.as_ref())?;
-		// 確定できなければ元の名前へ戻し、復元時にも競合した場合は退避先と両方の原因を残す。
+		// 確定できなければ元の名前へ戻し、復元時にも競合した場合は退避先と両方の原因を残す
 		if let Err(error) = rename::rename_open_file(&file, &directory, name) {
-			// 上書き禁止で戻せない元ファイルを削除しない。
+			// 上書き禁止で戻せない元ファイルを削除しない
 			if let Err(restore) = rename::rename_open_file(old, &directory, name) {
 				return Err(io::Error::other(format!(
 					"{error}  {} {} ({restore})",
@@ -215,9 +215,9 @@ pub(super) fn receive(
 		}
 		Ok(())
 	});
-	// 受信や確定に失敗したら未確定の出力を片付ける。
+	// 受信や確定に失敗したら未確定の出力を片付ける
 	if let Err(err) = result {
-		// 途中のデータを削除できなければ元の失敗と併せて残存先を知らせる。
+		// 途中のデータを削除できなければ元の失敗と併せて残存先を知らせる
 		if let Err(cleanup) = discard(&file) {
 			return Err(io::Error::new(
 				err.kind(),
@@ -226,7 +226,7 @@ pub(super) fn receive(
 		}
 		return Err(err);
 	}
-	// 確定済みの新しいファイルは、退避した元ファイルの回収に失敗しても取り消さない。
+	// 確定済みの新しいファイルは、退避した元ファイルの回収に失敗しても取り消さない
 	if let Some((old, saved)) = original {
 		discard(&old).map_err(|error| {
 			super::published_error(format!(

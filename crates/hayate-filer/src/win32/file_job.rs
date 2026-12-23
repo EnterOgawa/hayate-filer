@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: file_job.rs
- * - 概要: 一覧で確定したファイル操作を専用スレッドで直列に実行します。
- * - バージョン: 01.26.01
+ * - 概要: 一覧で確定したファイル操作を専用スレッドで直列に実行します
+ * - バージョン: 01.26.02
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -47,42 +47,42 @@ mod send_to;
 
 pub(super) use deletion::Identity;
 
-/// デスクトップにショートカットを作成します。
+/// デスクトップにショートカットを作成します
 pub(super) const DESKTOP: usize = 96;
-/// Windows のスタートにピン留めを依頼します。
+/// Windows のスタートにピン留めを依頼します
 pub(super) const PIN_START: usize = 97;
 
 //------------------------------------------------------------------------------
-/** パスの拡張子だけで「送る」の対象を判定し、一覧表示中の I/O を避けます。 */
+/** パスの拡張子だけで「送る」の対象を判定し、一覧表示中の I/O を避けます */
 //------------------------------------------------------------------------------
 pub(super) fn can_send(path: &std::path::Path) -> bool {
 	send_to::supported(path)
 }
 
-/// 貼り付けの着手・完了時に進捗と受信箱の確認を促します。通知自体はデータを保持しません。
+/// 貼り付けの着手・完了時に進捗と受信箱の確認を促します。通知自体はデータを保持しません
 pub(super) const PASTE_CHANGED: u32 = wm::WM_APP + 6;
 
 //------------------------------------------------------------------------------
-/** 作業スレッドから主画面 owner に更新を促します。送信失敗時は定期確認で回収します。 */
+/** 作業スレッドから主画面 owner に更新を促します。送信失敗時は定期確認で回収します */
 //------------------------------------------------------------------------------
 fn notify_paste(owner: usize) {
-	// SAFETY: 依頼元の主画面に値だけを送り、画面状態やファイルをメッセージ経由で渡さない。
+	// SAFETY: 依頼元の主画面に値だけを送り、画面状態やファイルをメッセージ経由で渡さない
 	unsafe { wm::PostMessageW(owner as _, PASTE_CHANGED, 0, 0) };
 }
 
-/// 既定アプリで単一のファイルを開きます。
+/// 既定アプリで単一のファイルを開きます
 pub(super) const OPEN: usize = 67;
-/// PDF の分割と結合を専用タスクとして扱うメニュー番号です。
+/// PDF の分割と結合を専用タスクとして扱うメニュー番号です
 pub(super) const PDF_PAGES: usize = 503;
-/// ローカルに限ってごみ箱確認を省略する Del キー操作です。
+/// ローカルに限ってごみ箱確認を省略する Del キー操作です
 pub(super) const DELETE_KEY: usize = 65;
-/// 確認を終えた共有上の削除の完了表示を識別します。
+/// 確認を終えた共有上の削除の完了表示を識別します
 const NETWORK_DELETE: usize = 66;
-/// Shift+Delete による確認必須の完全削除です。
+/// Shift+Delete による確認必須の完全削除です
 pub(super) const PERMANENT: usize = 99;
 
 //------------------------------------------------------------------------------
-/** 一覧の未割り当てキーが Shift+Delete の場合だけ、完全削除の確認を要求します。 */
+/** 一覧の未割り当てキーが Shift+Delete の場合だけ、完全削除の確認を要求します */
 //------------------------------------------------------------------------------
 pub(super) fn permanent_key(key: crate::shortcuts::Key) -> Option<usize> {
 	(key.code == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_DELETE
@@ -92,48 +92,48 @@ pub(super) fn permanent_key(key: crate::shortcuts::Key) -> Option<usize> {
 		.then_some(PERMANENT)
 }
 
-/// ワーカーに渡す新規依頼と確認済みの操作を区別します。
+/// ワーカーに渡す新規依頼と確認済みの操作を区別します
 enum Task {
-	/// 確定した順番の入力 PDF と分割範囲です。
+	/// 確定した順番の入力 PDF と分割範囲です
 	Pages(Vec<PathBuf>, String),
-	/// PC とドライブは依頼時の言語と配色で専用メニューを開きます。
+	/// PC とドライブは依頼時の言語と配色で専用メニューを開きます
 	Compact(Request, &'static crate::language::Labels, bool),
-	/// 貼り付け専用の進捗共有先を持ちます。
+	/// 貼り付け専用の進捗共有先を持ちます
 	Paste(Paste, Arc<transfer::Progress>),
-	/// 一覧で確定した操作です。
+	/// 一覧で確定した操作です
 	Start(Request, Option<Target>, Option<archive::Secret>),
-	/// 縮小画像に表示された実体を照合してから開始する削除です。
+	/// 縮小画像に表示された実体を照合してから開始する削除です
 	DeleteImage(usize, PathBuf, Identity),
-	/// 確認画面で承認された削除対象です。
+	/// 確認画面で承認された削除対象です
 	Approved(deletion::Plan, Option<Target>),
 }
 
-/// 貼り付けとして実行するコピー元と宛先です。
+/// 貼り付けとして実行するコピー元と宛先です
 enum Paste {
-	/// 通番で保護されたクリップボードと一件の宛先を使います。
+	/// 通番で保護されたクリップボードと一件の宛先を使います
 	Clipboard(Request),
-	/// ドロップで確定したコピー元だけを使います。
+	/// ドロップで確定したコピー元だけを使います
 	Drop {
-		/// コピーするファイルやフォルダの絶対パスです。
+		/// コピーするファイルやフォルダの絶対パスです
 		sources: Vec<PathBuf>,
-		/// ドロップ先のフォルダの絶対パスです。
+		/// ドロップ先のフォルダの絶対パスです
 		destination: PathBuf,
 	},
 }
 
-/// 確認が必要な場合は削除を保留したまま UI へ返します。
+/// 確認が必要な場合は削除を保留したまま UI へ返します
 enum Outcome {
-	/// 未展開の先頭書庫の入力と、誤入力後かどうかを UI に伝えます。
+	/// 未展開の先頭書庫の入力と、誤入力後かどうかを UI に伝えます
 	Password(Request, bool),
-	/// 生成名と、移動元・移動先で同じ実体を照合できた場合だけ復元情報を返します。
+	/// 生成名と、移動元・移動先で同じ実体を照合できた場合だけ復元情報を返します
 	Copied(transfer::Copies, Option<Undo>),
-	/// シェルの一部完了に備えて宛先の一覧を照合します。
+	/// シェルの一部完了に備えて宛先の一覧を照合します
 	ShellCopyFailed(io::Error),
-	/// 全件の削除を確認した元のパスです。
+	/// 全件の削除を確認した元のパスです
 	Deleted(Vec<PathBuf>),
-	/// 操作が完了したか、実行前の検査に失敗しました。
+	/// 操作が完了したか、実行前の検査に失敗しました
 	Done(io::Result<()>),
-	/// 保存先と対象を特定した削除の確認待ちです。
+	/// 保存先と対象を特定した削除の確認待ちです
 	Confirm(deletion::Plan),
 }
 
@@ -141,7 +141,7 @@ enum Outcome {
 /**
  * 貼り付けを専用 STA で実行し、独自コピーの着手を owner に非同期通知します。
  * ドロップ元はシェルへの委譲時も確定したパスで渡します。失敗時に再実行しません。
- * 移動ではシェル実行の前後とも対象を確認できたときだけ、取り消し用の情報を返します。
+ * 移動ではシェル実行の前後とも対象を確認できたときだけ、取り消し用の情報を返します
  */
 //------------------------------------------------------------------------------
 fn paste(
@@ -157,7 +157,7 @@ fn paste(
 				return Outcome::Done(Err(io::ErrorKind::InvalidInput.into()));
 			};
 			let mut moved = None;
-			// 実際の切り貼りは従来どおりシェルへ任せ、識別できない場合は復元情報だけを省く。
+			// 実際の切り貼りは従来どおりシェルへ任せ、識別できない場合は復元情報だけを省く
 			match transfer::paste(
 				job.sequence,
 				destination,
@@ -166,7 +166,7 @@ fn paste(
 				|sources| moved = Undo::before_move(sources, destination),
 			) {
 				Ok(Some(copies)) => {
-					// 同一フォルダへの複製などはシェルの成功後だけ新しい名前を照合する。
+					// 同一フォルダへの複製などはシェルの成功後だけ新しい名前を照合する
 					if matches!(
 						copies,
 						transfer::Copies::Shell | transfer::Copies::ShellNames(_)
@@ -197,7 +197,7 @@ fn paste(
 }
 
 //------------------------------------------------------------------------------
-/** 専用 STA で準備した plan を受け取り、要確認なら UI に返します。計画が無効なら変更しません。 */
+/** 専用 STA で準備した plan を受け取り、要確認なら UI に返します。計画が無効なら変更しません */
 //------------------------------------------------------------------------------
 fn delete(plan: io::Result<deletion::Plan>, id: usize) -> Outcome {
 	match plan {
@@ -214,7 +214,7 @@ fn delete(plan: io::Result<deletion::Plan>, id: usize) -> Outcome {
 /**
  * 専用 STA で task を実行し、書庫の選択コピーには clipboard を使います。
  * 通常コピーの着手は owner に非同期通知し、完了時にはコピーと移動を区別して返します。
- * 確認が必要な削除では対象を識別してから UI に返します。失敗した操作を再実行しません。
+ * 確認が必要な削除では対象を識別してから UI に返します。失敗した操作を再実行しません
  */
 //------------------------------------------------------------------------------
 fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner: usize) -> Outcome {
@@ -244,7 +244,7 @@ fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner:
 		Task::Compact(job, labels, dark) => {
 			let previous = super::theme::dark();
 			super::theme::set(dark);
-			// PC はパスを持たず、ドライブではボタンまたはツリーのルートを使う。
+			// PC はパスを持たず、ドライブではボタンまたはツリーのルートを使う
 			let action = if job.id == COMPUTER_MENU {
 				Action::ComputerCompact(labels)
 			} else {
@@ -309,41 +309,41 @@ fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner:
 	}
 }
 
-/// 圧縮サブメニューの先頭。形式は archive::WRITABLE の順です。
+/// 圧縮サブメニューの先頭。形式は archive::WRITABLE の順です
 pub(super) const COMPRESS: usize = 100;
-/// 対応するアーカイブ形式に共通の解凍操作番号。
+/// 対応するアーカイブ形式に共通の解凍操作番号
 pub(super) const EXTRACT: usize = 61;
-/// Windows のプロパティ画面。
+/// Windows のプロパティ画面
 pub(super) const PROPERTIES: usize = 62;
-/// 選択項目の標準メニュー。
+/// 選択項目の標準メニュー
 pub(super) const NATIVE: usize = 63;
-/// PC 自体の専用メニュー。ファイルパスを持ちません。
+/// PC 自体の専用メニュー。ファイルパスを持ちません
 pub(super) const COMPUTER_MENU: usize = 95;
-/// ドライブ直下の専用メニュー。現在の一覧は変更しません。
+/// ドライブ直下の専用メニュー。現在の一覧は変更しません
 pub(super) const DRIVE_MENU: usize = 98;
-/// フォルダ背景の標準メニュー。
+/// フォルダ背景の標準メニュー
 pub(super) const BACKGROUND: usize = 64;
 
-/// メニュー確定時の対象を所有し、後の選択変更から分離します。
+/// メニュー確定時の対象を所有し、後の選択変更から分離します
 pub(super) struct Request {
-	/// 操作を開始した時点の圧縮設定。
+	/// 操作を開始した時点の圧縮設定
 	pub zip: crate::zip_settings::ZipSettings,
-	/// 書庫からコピーする場合の確定済みメンバー。
+	/// 書庫からコピーする場合の確定済みメンバー
 	pub members: Vec<archive::Member>,
-	/// 実行する操作番号。
+	/// 実行する操作番号
 	pub id: usize,
-	/// 一覧から得た元のパス。貼り付け時は宛先、端末起動時は作業フォルダ一つです。
+	/// 一覧から得た元のパス。貼り付け時は宛先、端末起動時は作業フォルダ一つです
 	pub paths: Vec<PathBuf>,
-	/// 標準メニューの表示位置。
+	/// 標準メニューの表示位置
 	pub point: POINT,
-	/// 貼り付け開始後のクリップボード差し替えを検出します。
+	/// 貼り付け開始後のクリップボード差し替えを検出します
 	pub sequence: u32,
 }
 
 //------------------------------------------------------------------------------
 /**
  * STA 上で job の確定済みの選択を扱い、複数フォルダのコピー・切り取りは一つの OLE データで渡します。
- * 貼り付け元の差し替えやクリップボードの更新失敗はエラーを返します。
+ * 貼り付け元の差し替えやクリップボードの更新失敗はエラーを返します
  */
 //------------------------------------------------------------------------------
 fn execute(job: &Request, clipboard: &mut super::archive_dialog::Clipboard) -> io::Result<()> {
@@ -358,7 +358,7 @@ fn execute(job: &Request, clipboard: &mut super::archive_dialog::Clipboard) -> i
 		COPY => Action::Copy,
 		CUT => Action::Cut,
 		PASTE => {
-			// SAFETY: 現在のウィンドウステーションの通番だけを取得する。
+			// SAFETY: 現在のウィンドウステーションの通番だけを取得する
 			if unsafe { DataExchange::GetClipboardSequenceNumber() } != job.sequence {
 				return Err(io::Error::other("Clipboard changed"));
 			}
@@ -369,7 +369,7 @@ fn execute(job: &Request, clipboard: &mut super::archive_dialog::Clipboard) -> i
 		BACKGROUND => Action::Background,
 		_ => return Err(io::ErrorKind::InvalidInput.into()),
 	};
-	// 共通の親を持たない場合だけ、同じシェルフォルダに対する操作を迂回する。
+	// 共通の親を持たない場合だけ、同じシェルフォルダに対する操作を迂回する
 	if matches!(job.id, COPY | CUT)
 		&& job
 			.paths
@@ -380,9 +380,9 @@ fn execute(job: &Request, clipboard: &mut super::archive_dialog::Clipboard) -> i
 	} else {
 		shell_menu::invoke(&job.paths, action, job.point)?;
 	}
-	// シェルはクリップボードへのアクセスが拒否されても成功を返す場合がある。
+	// シェルはクリップボードへのアクセスが拒否されても成功を返す場合がある
 	if matches!(job.id, COPY | CUT)
-		// SAFETY: 遅延描画を要求せず、通番とファイル一覧形式の有無だけを照会する。
+		// SAFETY: 遅延描画を要求せず、通番とファイル一覧形式の有無だけを照会する
 		&& unsafe {
 			DataExchange::GetClipboardSequenceNumber() == job.sequence
 				|| DataExchange::IsClipboardFormatAvailable(u32::from(Ole::CF_HDROP)) == 0
@@ -393,7 +393,7 @@ fn execute(job: &Request, clipboard: &mut super::archive_dialog::Clipboard) -> i
 }
 
 //------------------------------------------------------------------------------
-/** 専用 STA がクリップボードの遅延描画とシェルのメッセージを処理します。送信側の終了時に所有中のデータを確定します。 */
+/** 専用 STA がクリップボードの遅延描画とシェルのメッセージを処理します。送信側の終了時に所有中のデータを確定します */
 //------------------------------------------------------------------------------
 fn worker(
 	requests: Receiver<Task>,
@@ -401,7 +401,7 @@ fn worker(
 	wake: Arc<OwnedHandle>,
 	owner: usize,
 ) {
-	// SAFETY: 新規スレッドの OLE 初期化。成功時は同じスレッドで一度終了する。
+	// SAFETY: 新規スレッドの OLE 初期化。成功時は同じスレッドで一度終了する
 	if unsafe { Ole::OleInitialize(null()) } < 0 {
 		return;
 	}
@@ -412,11 +412,11 @@ fn worker(
 		match requests.try_recv() {
 			Ok(job) => {
 				let paste = matches!(&job, Task::Paste(..));
-				// 受信側の終了後には新しい依頼を実行しない。
+				// 受信側の終了後には新しい依頼を実行しない
 				if results.send(dispatch(job, &mut clipboard, owner)).is_err() {
 					break;
 				}
-				// 完了結果を回収可能にしてから、進捗画面を閉じるための通知を送る。
+				// 完了結果を回収可能にしてから、進捗画面を閉じるための通知を送る
 				if paste {
 					notify_paste(owner);
 				}
@@ -424,7 +424,7 @@ fn worker(
 			Err(TryRecvError::Disconnected) => break,
 			Err(TryRecvError::Empty) => clipboard.collect(),
 		}
-		// SAFETY: 自スレッドのキューだけを配送する。共有する自動リセットイベントは待機終了後まで有効。
+		// SAFETY: 自スレッドのキューだけを配送する。共有する自動リセットイベントは待機終了後まで有効
 		unsafe {
 			// 保留中の STA 通知を待機前にすべて配送する
 			while wm::PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, wm::PM_REMOVE) != 0 {
@@ -435,45 +435,45 @@ fn worker(
 		}
 	}
 	clipboard.finish();
-	// SAFETY: この STA が設定した OLE データを解放前に実体化する。
+	// SAFETY: この STA が設定した OLE データを解放前に実体化する
 	unsafe {
 		Ole::OleFlushClipboard();
 		Ole::OleUninitialize();
 	}
 }
 
-/// 同時に一件だけ受理し、列挙の世代とは独立に完了を回収します。
+/// 同時に一件だけ受理し、列挙の世代とは独立に完了を回収します
 #[derive(Default)]
 pub(super) struct Jobs {
-	/// 所有元の UI へポインタを含まない完了通知を送るための宛先です。
+	/// 所有元の UI へポインタを含まない完了通知を送るための宛先です
 	owner: usize,
-	/// ワーカーと寿命を共有する自動リセットイベントです。
+	/// ワーカーと寿命を共有する自動リセットイベントです
 	wake: Option<Arc<OwnedHandle>>,
-	/// 初回操作時に起動し、終了要求で送信側を閉じます。
+	/// 初回操作時に起動し、終了要求で送信側を閉じます
 	tx: Option<SyncSender<Task>>,
-	/// 受理済み操作の応答。切断は終了またはワーカー異常です。
+	/// 受理済み操作の応答。切断は終了またはワーカー異常です
 	rx: Option<Receiver<Outcome>>,
-	/// 未完了の操作番号。
+	/// 未完了の操作番号
 	active: Option<usize>,
-	/// 操作開始時の対象フォルダ。完了時に現在のペインを照合します。
+	/// 操作開始時の対象フォルダ。完了時に現在のペインを照合します
 	folder: Option<PathBuf>,
-	/// 直近の切り取り元。貼り付けが移動の場合はここも照合します。
+	/// 直近の切り取り元。貼り付けが移動の場合はここも照合します
 	cut: Option<PathBuf>,
-	/// 検索から起動した場合だけ保持する対象です。確認を挟む場合も変更しません。
+	/// 検索から起動した場合だけ保持する対象です。確認を挟む場合も変更しません
 	search: Option<Target>,
-	/// サムネイルを閉じた後に別の一覧へ確認や通知を送らないための発行元です。
+	/// サムネイルを閉じた後に別の一覧へ確認や通知を送らないための発行元です
 	pub(super) gallery: Option<super::viewer::gallery::Origin>,
-	/// 現在の貼り付けだけが更新できる進捗情報と UI スレッド専用の画面です。
+	/// 現在の貼り付けだけが更新できる進捗情報と UI スレッド専用の画面です
 	progress: Option<copy_dialog::Display>,
-	/// 書庫の処理中だけ保持し、入力待ちと結果回収時に UI スレッドで破棄します。
+	/// 書庫の処理中だけ保持し、入力待ちと結果回収時に UI スレッドで破棄します
 	archive_progress: Option<archive_progress::Display>,
-	/// 現在の貼り付け中に終了を取り消した時刻。次の操作には引き継ぎません。
+	/// 現在の貼り付け中に終了を取り消した時刻。次の操作には引き継ぎません
 	exit_notice: Option<Instant>,
 }
 
 impl Jobs {
 	//------------------------------------------------------------------------------
-	/** UI スレッドで主画面に完了を知らせる窓口を作ります。終了時は主画面の破棄前に結果を回収します。 */
+	/** UI スレッドで主画面に完了を知らせる窓口を作ります。終了時は主画面の破棄前に結果を回収します */
 	//------------------------------------------------------------------------------
 	pub(super) fn new(owner: windows_sys::Win32::Foundation::HWND) -> Self {
 		Self {
@@ -483,7 +483,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 一覧の Esc で進行中の通常コピーだけに停止を要求します。完了は poll で受け取ります。 */
+	/** 一覧の Esc で進行中の通常コピーだけに停止を要求します。完了は poll で受け取ります */
 	//------------------------------------------------------------------------------
 	pub(super) fn cancel_copy(&self) -> bool {
 		self.progress
@@ -492,7 +492,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで msg をコピーまたは書庫の進捗画面が処理したときだけ真を返します。 */
+	/** UI スレッドで msg をコピーまたは書庫の進捗画面が処理したときだけ真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn input(&mut self, msg: &wm::MSG) -> bool {
 		self.progress
@@ -505,14 +505,14 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 貼り付けの受理から結果回収まで、Windows への委譲中も含めて真を返します。 */
+	/** 貼り付けの受理から結果回収まで、Windows への委譲中も含めて真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn pasting(&self) -> bool {
 		self.active == Some(PASTE)
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで貼り付け中の終了取消を案内します。表示に失敗しても転送と操作受付を維持します。 */
+	/** UI スレッドで貼り付け中の終了取消を案内します。表示に失敗しても転送と操作受付を維持します */
 	//------------------------------------------------------------------------------
 	pub(super) fn notify_exit_blocked(&mut self, ui: &mut Screen) {
 		self.exit_notice = Some(Instant::now());
@@ -521,14 +521,14 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 操作結果をまだ回収していない間は、競合する改名を抑止します。 */
+	/** 操作結果をまだ回収していない間は、競合する改名を抑止します */
 	//------------------------------------------------------------------------------
 	pub(super) fn busy(&self) -> bool {
 		self.active.is_some()
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドから一件を予約します。満杯・開始失敗時は要求を実行せず表示で通知します。 */
+	/** UI スレッドから一件を予約します。満杯・開始失敗時は要求を実行せず表示で通知します */
 	//------------------------------------------------------------------------------
 	pub(super) fn submit(&mut self, ui: &mut Screen, request: Request) -> io::Result<()> {
 		let labels = ui.layout.language.labels();
@@ -557,7 +557,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドでドロップ時のコピー元と宛先を所有し、貼り付けの進捗と一覧照合を予約します。空の選択と相対パスは InvalidInput を返します。処理中や起動失敗時は新しい操作を実行せず、UI に受付状態を通知します。受理後の失敗や中断では元データと確定済みの出力を維持します。 */
+	/** UI スレッドでドロップ時のコピー元と宛先を所有し、貼り付けの進捗と一覧照合を予約します。空の選択と相対パスは InvalidInput を返します。処理中や起動失敗時は新しい操作を実行せず、UI に受付状態を通知します。受理後の失敗や中断では元データと確定済みの出力を維持します */
 	//------------------------------------------------------------------------------
 	pub(super) fn drop_copy(
 		&mut self,
@@ -596,7 +596,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 選択した PDF と範囲を預かります。出力先の未確定時や受付失敗時は何も作らず偽を返します。 */
+	/** 選択した PDF と範囲を預かります。出力先の未確定時や受付失敗時は何も作らず偽を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn pages(&mut self, paths: Vec<PathBuf>, ranges: String) -> bool {
 		let Some(folder) = paths.first().and_then(|p| p.parent()).map(PathBuf::from) else {
@@ -612,14 +612,14 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 専用 STA に一件を送ります。起動失敗、処理中、切断時は受理せず偽を返します。 */
+	/** 専用 STA に一件を送ります。起動失敗、処理中、切断時は受理せず偽を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn start(&mut self, request: Request) -> bool {
 		self.enqueue(request, None)
 	}
 
 	//------------------------------------------------------------------------------
-	/** 書庫操作の入力を一件だけ専用 STA へ渡し、受付失敗時にも保存しません。 */
+	/** 書庫操作の入力を一件だけ専用 STA へ渡し、受付失敗時にも保存しません */
 	//------------------------------------------------------------------------------
 	pub(super) fn protected(&mut self, request: Request, secret: Option<archive::Secret>) -> bool {
 		let folder = request
@@ -637,7 +637,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 検索元を含む要求を STA へ渡します。受付失敗時は進行中の対象を維持します。 */
+	/** 検索元を含む要求を STA へ渡します。受付失敗時は進行中の対象を維持します */
 	//------------------------------------------------------------------------------
 	pub(super) fn enqueue(&mut self, request: Request, search: Option<Target>) -> bool {
 		let id = request.id;
@@ -665,7 +665,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで画像の path と表示時の identity を固定し、照合と削除を依頼します。受付失敗時は偽を返します。 */
+	/** UI スレッドで画像の path と表示時の identity を固定し、照合と削除を依頼します。受付失敗時は偽を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn delete_image(&mut self, id: usize, path: PathBuf, identity: Identity) -> bool {
 		let folder = path.parent().map(PathBuf::from);
@@ -679,7 +679,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 準備済みの依頼を専用 STA へ送信します。UI 側の表示状態は受理後に確定し、受付失敗時は依頼を破棄して偽を返します。 */
+	/** 準備済みの依頼を専用 STA へ送信します。UI 側の表示状態は受理後に確定し、受付失敗時は依頼を破棄して偽を返します */
 	//------------------------------------------------------------------------------
 	fn enqueue_task(
 		&mut self,
@@ -695,13 +695,13 @@ impl Jobs {
 		}
 		// 最初の要求でのみ専用スレッドを準備する
 		if self.tx.is_none() {
-			// SAFETY: セキュリティ属性と名前を指定せず、プロセス内専用のイベントを作る。
+			// SAFETY: セキュリティ属性と名前を指定せず、プロセス内専用のイベントを作る
 			let handle = unsafe { Threading::CreateEventW(null(), 0, 0, null()) };
 			// 通知手段を確保できない場合は受付を止める
 			if handle.is_null() {
 				return false;
 			}
-			// SAFETY: 新規作成した有効なハンドルを一度だけ所有型へ移し、両スレッドの解放後に閉じる。
+			// SAFETY: 新規作成した有効なハンドルを一度だけ所有型へ移し、両スレッドの解放後に閉じる
 			let wake = Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
 			let worker_wake = Arc::clone(&wake);
 			let owner = self.owner;
@@ -718,13 +718,13 @@ impl Jobs {
 			self.tx = Some(tx);
 			self.rx = Some(rx);
 		}
-		// 対象をワーカーへ移す前に表示用の名前または件数だけを保存する。
+		// 対象をワーカーへ移す前に表示用の名前または件数だけを保存する
 		let archive_progress = archive_progress::Display::prepare(&task);
 		// 送信が確定してからワーカーへ通知する
 		if self.tx.as_ref().is_some_and(|tx| tx.try_send(task).is_ok()) {
 			// 待機中のスレッドを明示的に起こす
 			if let Some(wake) = &self.wake {
-				// SAFETY: 送信後に有効なイベントを通知する。失敗時も既存の定期確認で回収できる。
+				// SAFETY: 送信後に有効なイベントを通知する。失敗時も既存の定期確認で回収できる
 				unsafe {
 					Threading::SetEvent(wake.as_raw_handle());
 				}
@@ -743,7 +743,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 書庫画面から受理したコピーだけを回収します。未完了なら None、画面を先に閉じた場合は通常の poll が引き継ぎます。 */
+	/** 書庫画面から受理したコピーだけを回収します。未完了なら None、画面を先に閉じた場合は通常の poll が引き継ぎます */
 	//------------------------------------------------------------------------------
 	fn poll_archive(&mut self) -> Option<io::Result<()>> {
 		// 他の操作の結果をコピー完了として消費しない
@@ -769,7 +769,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 終了時は新規受付を止め、受理済みの処理と OLE の終了通知を待たずに監視します。 */
+	/** 終了時は新規受付を止め、受理済みの処理と OLE の終了通知を待たずに監視します */
 	//------------------------------------------------------------------------------
 	pub(super) fn closing(&mut self) -> bool {
 		self.tx = None;
@@ -777,10 +777,10 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI で進捗を更新し、確定した変更だけを操作履歴に記録します。コピー・圧縮完了時は開始時の宛先で末尾表示を予約します。 */
+	/** UI で進捗を更新し、確定した変更だけを操作履歴に記録します。コピー・圧縮完了時は開始時の宛先で末尾表示を予約します */
 	//------------------------------------------------------------------------------
 	pub(super) fn poll(&mut self, ui: &mut Screen) -> io::Result<()> {
-		// 主画面の貼り付け直前にも回収する。閲覧画面が既に閉じていれば通常の完了通知に戻す。
+		// 主画面の貼り付け直前にも回収する。閲覧画面が既に閉じていれば通常の完了通知に戻す
 		if self.active == Some(COPY)
 			&& let Some(dialog) = ui.archive.as_mut()
 			&& dialog.copying
@@ -796,7 +796,7 @@ impl Jobs {
 			return Ok(());
 		};
 		let outcome = rx.try_recv();
-		// 再入力や一覧の照合に移る前に閉じ、ワーカーの切断時にも画面を残さない。
+		// 再入力や一覧の照合に移る前に閉じ、ワーカーの切断時にも画面を残さない
 		if !matches!(outcome, Err(TryRecvError::Empty)) {
 			self.archive_progress = None;
 		}
@@ -804,7 +804,7 @@ impl Jobs {
 			Ok(Outcome::Password(job, retry)) => {
 				self.active = None;
 				super::reconcile(ui, self.folder.as_deref(), None)?;
-				// 入力を待つ間は状態欄にも解凍中の案内を残さない。
+				// 入力を待つ間は状態欄にも解凍中の案内を残さない
 				status::clear_notice(ui);
 				status::sync(ui, true)?;
 				// 終了した受付先へ再試行を送らない
@@ -843,14 +843,14 @@ impl Jobs {
 				status::clear_notice(ui);
 				let snapshot = self.progress.take().and_then(|p| p.shared.snapshot());
 				let folder = self.folder.as_deref().ok_or(io::ErrorKind::InvalidData)?;
-				// シェルの受付だけでは作成・移動を断定せず、実体または確定名が得られた処理だけを記録する。
+				// シェルの受付だけでは作成・移動を断定せず、実体または確定名が得られた処理だけを記録する
 				if let Some(undo) = moved {
 					ui.rename.history.moved(undo);
 				} else if let transfer::Copies::Names(names) | transfer::Copies::Archive(names) =
 					&copies
 					&& let Some(name) = names.iter().next()
 				{
-					// 同じ完了経路を使う PDF 出力と圧縮を通常のコピーから区別する。
+					// 同じ完了経路を使う PDF 出力と圧縮を通常のコピーから区別する
 					let operation = match action {
 						Some(PDF_PAGES) => super::operation_history::NotedOperation::PdfOutput,
 						Some(PASTE) => super::operation_history::NotedOperation::Copy,
@@ -866,7 +866,7 @@ impl Jobs {
 					super::reconcile(ui, Some(&source), None)?;
 				}
 				super::copied(&mut ui.panes, folder, copies)?;
-				// シェルへ委譲したときは独自の進捗や完了件数を表示しない。
+				// シェルへ委譲したときは独自の進捗や完了件数を表示しない
 				return match snapshot {
 					Some(snapshot) => status::notice(
 						ui,
@@ -877,9 +877,9 @@ impl Jobs {
 			}
 			Ok(Outcome::Deleted(paths)) => {
 				let action = self.active.take();
-				// 完全削除とごみ箱への移動は表示だけとし、復元操作には登録しない。
+				// 完全削除とごみ箱への移動は表示だけとし、復元操作には登録しない
 				if let Some(path) = paths.first() {
-					// 確認済みの完全削除と共有の削除だけをごみ箱の操作から区別する。
+					// 確認済みの完全削除と共有の削除だけをごみ箱の操作から区別する
 					let operation = if matches!(action, Some(PERMANENT | NETWORK_DELETE)) {
 						super::operation_history::NotedOperation::Delete
 					} else {
@@ -897,7 +897,7 @@ impl Jobs {
 			Ok(Outcome::Confirm(plan)) => {
 				self.active = None;
 				status::clear_notice(ui);
-				// 終了要求後に新たな確認画面を開いたり、未承認の依頼を再送したりしない。
+				// 終了要求後に新たな確認画面を開いたり、未承認の依頼を再送したりしない
 				let Some(tx) = &self.tx else {
 					return Ok(());
 				};
@@ -939,18 +939,18 @@ impl Jobs {
 				return status::notice(ui, ui.layout.language.labels().context_busy);
 			}
 			Err(TryRecvError::Empty) => {
-				// 完了済みの短い処理では画面を点滅させず、未完了の書庫だけ進捗を示す。
+				// 完了済みの短い処理では画面を点滅させず、未完了の書庫だけ進捗を示す
 				if let Some(progress) = &mut self.archive_progress
 					&& let Some(text) = progress.refresh(ui)
 				{
 					status::notice(ui, &text)?;
 				}
-				// ペインの移動後も貼り付け開始時に確定したコピー先を表示する。
+				// ペインの移動後も貼り付け開始時に確定したコピー先を表示する
 				if let Some(progress) = &mut self.progress
 					&& let Some(destination) = self.folder.as_deref()
 					&& let Some(text) = progress.refresh(ui, destination)
 				{
-					// 進捗ダイアログは更新し続け、状態欄だけは終了取消の案内を数秒間優先する。
+					// 進捗ダイアログは更新し続け、状態欄だけは終了取消の案内を数秒間優先する
 					if self
 						.exit_notice
 						.is_some_and(|at| at.elapsed().as_secs() < 5)
@@ -975,17 +975,17 @@ impl Jobs {
 		};
 		let labels = ui.layout.language.labels();
 		status::clear_notice(ui);
-		// 進捗画面を先に破棄し、通信路の切断時も回収時点の確定件数と失敗を残す。
+		// 進捗画面を先に破棄し、通信路の切断時も回収時点の確定件数と失敗を残す
 		if let Some(snapshot) = self.progress.take().and_then(|p| p.shared.snapshot()) {
 			super::reconcile(ui, self.folder.as_deref(), None)?;
 			return status::notice(ui, &snapshot.message(labels, Some(&result)));
 		}
 		// 失敗時でも既にコピーされた項目は表示する
 		if shell_copy_failed {
-			// シェルで先に確定した出力が残る場合も宛先を更新する。
+			// シェルで先に確定した出力が残る場合も宛先を更新する
 			super::reconcile(ui, self.folder.as_deref(), None)?;
 		}
-		// 受け付けた画面が残っている場合だけ操作結果を通知する。
+		// 受け付けた画面が残っている場合だけ操作結果を通知する
 		if let Some(origin) = self.gallery.take() {
 			let message = match &result {
 				Ok(()) => labels.context_copied,
@@ -1009,7 +1009,7 @@ impl Jobs {
 		}
 		// 削除の成否にかかわらず残った項目を照合する
 		if matches!(id, RECYCLE | DELETE_KEY | PERMANENT | NETWORK_DELETE) {
-			// 一部だけ移動・削除した場合も、元の列挙結果を再利用しない。
+			// 一部だけ移動・削除した場合も、元の列挙結果を再利用しない
 			super::reconcile(ui, self.folder.as_deref(), None)?;
 			return match result {
 				Ok(()) => Ok(()),
@@ -1022,7 +1022,7 @@ impl Jobs {
 		match result {
 			Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(()),
 			Err(error) if id == PDF_PAGES => {
-				// 分割途中の書き込み失敗でも確定済みの出力を一覧に反映する。
+				// 分割途中の書き込み失敗でも確定済みの出力を一覧に反映する
 				super::reconcile(ui, self.folder.as_deref(), None)?;
 				if ui.layout.language == crate::language::Language::JAPANESE {
 					status::notice(ui, &format!("{}  {error}", labels.pdf_pages_failed))
@@ -1033,7 +1033,7 @@ impl Jobs {
 			Err(_) if id == OPEN => status::notice(ui, labels.open_failed),
 			Err(_) if id == COMMAND_PROMPT => status::notice(ui, labels.command_prompt_failed),
 			Err(error) if id == PIN_START => {
-				// シェル側の拒否だけなら一般の案内を出し、後始末も失敗した場合に限って場所を示す。
+				// シェル側の拒否だけなら一般の案内を出し、後始末も失敗した場合に限って場所を示す
 				if let Some(path) = send_to::cleanup_path(&error) {
 					let message = format!("{} {}", labels.context_pin_cleanup, path.display());
 					return status::notice(ui, &message);
@@ -1062,7 +1062,7 @@ impl Jobs {
 				status::notice(ui, labels.context_cut_ready)
 			}
 			Ok(()) if id == PASTE => {
-				// 切り取りや仮想ファイルも、Windows が出力した実名を照合して表示する。
+				// 切り取りや仮想ファイルも、Windows が出力した実名を照合して表示する
 				if let Some(folder) = self.folder.as_deref() {
 					super::copied(&mut ui.panes, folder, transfer::Copies::Shell)?;
 					if let Some(source) = self.cut.as_deref().filter(|source| *source != folder) {

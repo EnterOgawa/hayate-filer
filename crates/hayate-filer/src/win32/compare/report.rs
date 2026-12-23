@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: report.rs
- * - 概要: ファイルとフォルダの比較結果を左右対応する行に変換します。
- * - バージョン: 01.02.01
+ * - 概要: ファイルとフォルダの比較結果を左右対応する行に変換します
+ * - バージョン: 01.02.02
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -33,43 +33,43 @@ use std::{
 	sync::atomic::{AtomicBool, Ordering},
 };
 
-/// 一覧用の行。フォルダの再比較先は表示文字列から復元しません。
+/// 一覧用の行。フォルダの再比較先は表示文字列から復元しません
 pub(super) struct Row {
-	/// 左位置、左内容、判定、右位置、右内容です。
+	/// 左位置、左内容、判定、右位置、右内容です
 	pub cells: [String; 5],
-	/// 行の背景色と差分移動の基準です。
+	/// 行の背景色と差分移動の基準です
 	pub state: Status,
-	/// 両側の通常ファイルのみ再比較できます。
+	/// 両側の通常ファイルのみ再比較できます
 	pub pair: Option<PathBuf>,
-	/// テキストの変更行だけに付ける左右の差分範囲です。行頭を 0 とし UTF-16 単位で昇順に並べます。
-	/// 挿入と削除で対応する文字がない側は、その位置を示す空範囲です。
+	/// テキストの変更行だけに付ける左右の差分範囲です。行頭を 0 とし UTF-16 単位で昇順に並べます
+	/// 挿入と削除で対応する文字がない側は、その位置を示す空範囲です
 	pub highlight: Vec<[Range<usize>; 2]>,
 }
 
-/// 一回の比較で確定した表示内容です。
+/// 一回の比較で確定した表示内容です
 pub(super) struct Report {
-	/// フォルダー比較の各行に対応する親の行番号とディレクトリ判定。単独ファイルでは空です。
+	/// フォルダー比較の各行に対応する親の行番号とディレクトリ判定。単独ファイルでは空です
 	pub hierarchy: Vec<(Option<usize>, bool)>,
-	/// 全行。絞り込み後も元の順序を維持します。
+	/// 全行。絞り込み後も元の順序を維持します
 	pub rows: Vec<Row>,
-	/// 方式、検出した文字コードと結果の要約です。
+	/// 方式、検出した文字コードと結果の要約です
 	pub summary: String,
-	/// 列幅と見出しを決める表示方式です。
+	/// 列幅と見出しを決める表示方式です
 	pub kind: Kind,
 }
 
-/// 読み取り専用の表示方式です。
+/// 読み取り専用の表示方式です
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-	/// 対応付けたテキストの各行です。
+	/// 対応付けたテキストの各行です
 	Text,
-	/// 異なるバイトの区間です。
+	/// 異なるバイトの区間です
 	Binary,
-	/// 相対パスごとの比較です。
+	/// 相対パスごとの比較です
 	Folder,
 }
 
-/// 言語に依存しない選択肢です。添字 0 は自動判定です。
+/// 言語に依存しない選択肢です。添字 0 は自動判定です
 pub(super) const ENCODINGS: [&str; 7] = [
 	"",
 	"UTF-8",
@@ -81,7 +81,7 @@ pub(super) const ENCODINGS: [&str; 7] = [
 ];
 
 //------------------------------------------------------------------------------
-/** 比較結果の区別を選択した言語で返します。 */
+/** 比較結果の区別を選択した言語で返します */
 //------------------------------------------------------------------------------
 fn label(t: &Labels, s: Status) -> &str {
 	match s {
@@ -96,7 +96,7 @@ fn label(t: &Labels, s: Status) -> &str {
 }
 
 //------------------------------------------------------------------------------
-/** 照合済みの行番号を1始まりに直します。空行と相手が存在しない行を区別します。 */
+/** 照合済みの行番号を1始まりに直します。空行と相手が存在しない行を区別します */
 //------------------------------------------------------------------------------
 fn line(lines: &[&str], index: Option<usize>) -> (String, String) {
 	index.map_or_else(Default::default, |i| {
@@ -105,7 +105,7 @@ fn line(lines: &[&str], index: Option<usize>) -> (String, String) {
 }
 
 //------------------------------------------------------------------------------
-/** 差分の先頭バイトを2桁ずつ表示します。 */
+/** 差分の先頭バイトを2桁ずつ表示します */
 //------------------------------------------------------------------------------
 fn hex(bytes: &[u8]) -> String {
 	bytes
@@ -118,7 +118,7 @@ fn hex(bytes: &[u8]) -> String {
 //------------------------------------------------------------------------------
 /**
  * 比較ワーカーで左右の内容を読み取り、テキストの変更行には文字差分を付けます。
- * 明示的なテキスト指定でのデコード失敗や中止時は、部分結果を破棄してエラーを返します。
+ * 明示的なテキスト指定でのデコード失敗や中止時は、部分結果を破棄してエラーを返します
  */
 //------------------------------------------------------------------------------
 fn files(
@@ -129,12 +129,12 @@ fn files(
 	t: &Labels,
 ) -> io::Result<Report> {
 	let mut large = false;
-	// バイナリ指定では文字コードの判定を省く。
+	// バイナリ指定では文字コードの判定を省く
 	if mode != 2 {
 		let mut decoded = Vec::new();
-		// 左右のファイルを指定された文字コードと組み合わせて読む。
+		// 左右のファイルを指定された文字コードと組み合わせて読む
 		for (path, encoding) in paths.iter().zip(enc) {
-			// 自動判定に限りテキストの容量上限を超えたらバイナリ比較へ進む。
+			// 自動判定に限りテキストの容量上限を超えたらバイナリ比較へ進む
 			let bytes = match data::read_text(path, stop) {
 				Err(e) if mode == 0 && e.kind() == io::ErrorKind::FileTooLarge => {
 					large = true;
@@ -142,10 +142,10 @@ fn files(
 				}
 				result => result?,
 			};
-			// 正しく復号した内容だけを行単位の比較へ渡す。
+			// 正しく復号した内容だけを行単位の比較へ渡す
 			if let Some(value) = text::decode(&bytes, encoding) {
 				decoded.push(value);
-			// テキストや文字コードを指定したときは判定失敗を明示する。
+			// テキストや文字コードを指定したときは判定失敗を明示する
 			} else if mode == 1 || encoding != 0 {
 				return Err(io::Error::new(
 					io::ErrorKind::InvalidData,
@@ -155,7 +155,7 @@ fn files(
 				break;
 			}
 		}
-		// 両側を復号できたときだけ対応する行を揃える。
+		// 両側を復号できたときだけ対応する行を揃える
 		if let [left, right] = decoded.as_slice() {
 			let aligned =
 				text::align(&left.0, &right.0, stop).ok_or(io::ErrorKind::FileTooLarge)?;
@@ -163,13 +163,13 @@ fn files(
 			let b: Vec<_> = right.0.split('\n').collect();
 			let mut rows = Vec::with_capacity(aligned.len());
 			let mut changes = changes::CharacterDiff::new();
-			// 全行の文字差分を同じ作業領域と探索上限で計算する。
+			// 全行の文字差分を同じ作業領域と探索上限で計算する
 			for (i, j) in aligned {
-				// 停止要求だけを受け取るため、共有データの同期は不要。
+				// 停止要求だけを受け取るため、共有データの同期は不要
 				if stop.load(Ordering::Relaxed) {
 					return Err(io::ErrorKind::Interrupted.into());
 				}
-				// 両側に対応行がある場合にだけ文字列を照合し、行の追加や削除と区別する。
+				// 両側に対応行がある場合にだけ文字列を照合し、行の追加や削除と区別する
 				let state = match (i, j) {
 					(Some(x), Some(y)) if a[x] == b[y] => Status::Same,
 					(Some(_), Some(_)) => Status::Different,
@@ -178,7 +178,7 @@ fn files(
 				};
 				let (n, l) = line(&a, i);
 				let (m, r) = line(&b, j);
-				// 片側だけにある行は行全体で区別し、両側にある変更行だけに文字差分を付ける。
+				// 片側だけにある行は行全体で区別し、両側にある変更行だけに文字差分を付ける
 				let highlight = if state == Status::Different {
 					changes.ranges(&l, &r)
 				} else {
@@ -189,7 +189,7 @@ fn files(
 					cells: [
 						n,
 						l,
-						// 一致した行の判定欄は空にして差分を目立たせる。
+						// 一致した行の判定欄は空にして差分を目立たせる
 						if state == Status::Same {
 							String::new()
 						} else {
@@ -218,14 +218,14 @@ fn files(
 	let rows = spans
 		.into_iter()
 		.map(|s| {
-			// 一方のデータだけが残る末尾と、双方の内容が異なる範囲を区別する。
+			// 一方のデータだけが残る末尾と、双方の内容が異なる範囲を区別する
 			let state = match (s.left.is_empty(), s.right.is_empty()) {
 				(true, false) => Status::Right,
 				(false, true) => Status::Left,
 				_ => Status::Different,
 			};
 			let addr = format!("{:016X}", s.offset);
-			// 省略された範囲にはバイト列の代わりに長さを表示する。
+			// 省略された範囲にはバイト列の代わりに長さを表示する
 			let cells = if s.left.is_empty() && s.right.is_empty() {
 				[
 					addr,
@@ -236,7 +236,7 @@ fn files(
 				]
 			} else {
 				[
-					// 左側に実データがない範囲には開始位置を付けない。
+					// 左側に実データがない範囲には開始位置を付けない
 					if s.left.is_empty() {
 						String::new()
 					} else {
@@ -244,7 +244,7 @@ fn files(
 					},
 					hex(&s.left),
 					format!("{} B", s.len),
-					// 右側も実データのある範囲に限って開始位置を表示する。
+					// 右側も実データのある範囲に限って開始位置を表示する
 					if s.right.is_empty() {
 						String::new()
 					} else {
@@ -276,7 +276,7 @@ fn files(
 }
 
 //------------------------------------------------------------------------------
-/** バックグラウンドで開始時の両パスだけを比較します。失敗・中止時は部分結果を公開しません。 */
+/** バックグラウンドで開始時の両パスだけを比較します。失敗・中止時は部分結果を公開しません */
 //------------------------------------------------------------------------------
 pub(super) fn build(
 	paths: &[PathBuf; 2],
@@ -287,11 +287,11 @@ pub(super) fn build(
 ) -> io::Result<Report> {
 	let a = std::fs::symlink_metadata(&paths[0])?;
 	let b = std::fs::symlink_metadata(&paths[1])?;
-	// 通常ファイル同士なら選択された方式で本文を比較する。
+	// 通常ファイル同士なら選択された方式で本文を比較する
 	if a.is_file() && b.is_file() {
 		return files(paths, mode, enc, stop, t);
 	}
-	// 種類の組合せが不正な場合は配下の列挙を始めない。
+	// 種類の組合せが不正な場合は配下の列挙を始めない
 	if !a.is_dir() || !b.is_dir() {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
@@ -301,9 +301,9 @@ pub(super) fn build(
 	let items = data::folders(paths, mode, enc, stop)?;
 	let mut rows = Vec::with_capacity(items.len());
 	let mut hierarchy = Vec::with_capacity(items.len());
-	// 階層順に比較判定と左右の名前を一覧用の行に変換する。
+	// 階層順に比較判定と左右の名前を一覧用の行に変換する
 	for item in items {
-		// 行の作成中も中断を受け付け、未完成の結果を表示しない。
+		// 行の作成中も中断を受け付け、未完成の結果を表示しない
 		if stop.load(Ordering::Relaxed) {
 			return Err(io::ErrorKind::Interrupted.into());
 		}
@@ -313,13 +313,13 @@ pub(super) fn build(
 			.sizes
 			.map(|s| s.map(|v| format!("{v} B")).unwrap_or_default());
 		let state = item.state;
-		// 右だけにある項目は左の名前欄を空ける。
+		// 右だけにある項目は左の名前欄を空ける
 		let a = if !item.present[0] {
 			String::new()
 		} else {
 			name.clone()
 		};
-		// 左だけにある項目は右の名前欄を空ける。
+		// 左だけにある項目は右の名前欄を空ける
 		let b = if !item.present[1] {
 			String::new()
 		} else {

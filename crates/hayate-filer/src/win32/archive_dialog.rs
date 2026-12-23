@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: archive_dialog.rs
- * - 概要: 書庫内のパスを仮想一覧に表示し、選択項目の閲覧とコピーを行います。
- * - バージョン: 01.08.00
+ * - 概要: 書庫内のパスを仮想一覧に表示し、選択項目の閲覧とコピーを行います
+ * - バージョン: 01.08.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -43,23 +43,23 @@ use windows_sys::Win32::{
 	UI::{Controls as cc, Input::KeyboardAndMouse as kb, WindowsAndMessaging as wm},
 };
 
-/// 書庫の仮想一覧。通常ペインの通知番号とは分けます。
+/// 書庫の仮想一覧。通常ペインの通知番号とは分けます
 pub(super) const LIST: usize = 1070;
 const COPY_BUTTON: usize = 1071;
 const CLOSE: usize = 2;
 const NOTICE: usize = 1072;
 
-/// 選択項目を展開した、一操作専用の作業領域です。
+/// 選択項目を展開した、一操作専用の作業領域です
 struct Stage {
-	/// この操作だけが作成した一時フォルダです。
+	/// この操作だけが作成した一時フォルダです
 	path: PathBuf,
-	/// 終了後も貼り付け先から参照できるように残すかを示します。
+	/// 終了後も貼り付け先から参照できるように残すかを示します
 	preserve: bool,
 }
 
 impl Drop for Stage {
 	//------------------------------------------------------------------------------
-	/** 排他的に確保した作業領域だけを解放します。使用中なら OS の一時領域に残します。 */
+	/** 排他的に確保した作業領域だけを解放します。使用中なら OS の一時領域に残します */
 	//------------------------------------------------------------------------------
 	fn drop(&mut self) {
 		// 貼り付け元として保持する必要がなくなれば作業領域を回収する
@@ -69,16 +69,16 @@ impl Drop for Stage {
 	}
 }
 
-/// クリップボードが参照する実体を、別の内容に置き換わるまで保持します。
+/// クリップボードが参照する実体を、別の内容に置き換わるまで保持します
 #[derive(Default)]
 pub(super) struct Clipboard {
-	/// このワーカーが作成した領域と OLE 所有者のハンドル値です。
+	/// このワーカーが作成した領域と OLE 所有者のハンドル値です
 	current: Option<(Stage, usize)>,
 }
 
 impl Clipboard {
 	//------------------------------------------------------------------------------
-	/** STA で選択した項目だけを展開します。同じ親なら項目自身を、それ以外は上位階層を含めて登録します。 */
+	/** STA で選択した項目だけを展開します。同じ親なら項目自身を、それ以外は上位階層を含めて登録します */
 	//------------------------------------------------------------------------------
 	pub(super) fn copy(&mut self, source: &Path, members: &[Member]) -> io::Result<()> {
 		let unique = std::time::SystemTime::now()
@@ -112,10 +112,10 @@ impl Clipboard {
 		if paths.is_empty() {
 			return Err(io::ErrorKind::InvalidData.into());
 		}
-		// SAFETY: 変更通番と所有者は照合用の値だけを取得する。
+		// SAFETY: 変更通番と所有者は照合用の値だけを取得する
 		let before = unsafe { DataExchange::GetClipboardSequenceNumber() };
 		super::shell_menu::invoke(&paths, super::shell_menu::Action::Copy, POINT::default())?;
-		// SAFETY: 同じ STA の同期コピー直後に OS が保持する値を参照する。
+		// SAFETY: 同じ STA の同期コピー直後に OS が保持する値を参照する
 		let (after, owner) = unsafe {
 			(
 				DataExchange::GetClipboardSequenceNumber(),
@@ -131,12 +131,12 @@ impl Clipboard {
 	}
 
 	//------------------------------------------------------------------------------
-	/** STA の待機中に所有者が交代した場合だけ、使用済みの作業領域を解放します。 */
+	/** STA の待機中に所有者が交代した場合だけ、使用済みの作業領域を解放します */
 	//------------------------------------------------------------------------------
 	pub(super) fn collect(&mut self) {
 		// 前回のコピーがまだ有効か所有者を比較する
 		if let Some((_, owner)) = &self.current {
-			// SAFETY: 借用ハンドルを比較するだけで操作・解放しない。
+			// SAFETY: 借用ハンドルを比較するだけで操作・解放しない
 			let current = unsafe { DataExchange::GetClipboardOwner() } as usize;
 			// 他のアプリが内容を更新したら前回の展開先を手放す
 			if current != 0 && *owner != current {
@@ -146,7 +146,7 @@ impl Clipboard {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 終了後も貼り付けられるよう、参照中の実体を Windows の一時領域に残します。 */
+	/** 終了後も貼り付けられるよう、参照中の実体を Windows の一時領域に残します */
 	//------------------------------------------------------------------------------
 	pub(super) fn finish(&mut self) {
 		self.collect();
@@ -158,18 +158,18 @@ impl Clipboard {
 }
 
 thread_local! {
-	/// 同一 UI スレッドの書庫一覧が借用する読み取り専用の行です。
+	/// 同一 UI スレッドの書庫一覧が借用する読み取り専用の行です
 	static ROWS: RefCell<tree::Tree> = RefCell::default();
 }
 
 //------------------------------------------------------------------------------
 /**
- * 書庫一覧から要求された画像番号、末尾名、サイズを返します。範囲外なら出力しません。
+ * 書庫一覧から要求された画像番号、末尾名、サイズを返します。範囲外なら出力しません
  *
  * # Safety
  *
  * UI スレッドの LVN_GETDISPINFOW 通知中に呼び出します。文字列を要求する項目は、
- * 指定文字数を書き込めるバッファを渡します。
+ * 指定文字数を書き込めるバッファを渡します
  */
 //------------------------------------------------------------------------------
 pub(super) unsafe fn display(item: &mut cc::LVITEMW) {
@@ -179,11 +179,11 @@ pub(super) unsafe fn display(item: &mut cc::LVITEMW) {
 		let Some(member) = rows.get(row) else {
 			return;
 		};
-		// 先頭列の画像は通知からも取得可能にする。
+		// 先頭列の画像は通知からも取得可能にする
 		if item.mask & cc::LVIF_IMAGE != 0 && item.iSubItem == 0 {
 			item.iImage = images::index(member, rows.expanded(row));
 		}
-		// 文字列を要求しない通知や無効な転送先では画像番号だけを返す。
+		// 文字列を要求しない通知や無効な転送先では画像番号だけを返す
 		if item.mask & cc::LVIF_TEXT == 0 || item.pszText.is_null() || item.cchTextMax <= 0 {
 			return;
 		}
@@ -200,7 +200,7 @@ pub(super) unsafe fn display(item: &mut cc::LVITEMW) {
 		let mut text = wide(&value);
 		let len = text.len().min(item.cchTextMax as usize);
 		text[len - 1] = 0;
-		// SAFETY: 通知元が指定した文字数以内の終端付きデータを別バッファから転送する。
+		// SAFETY: 通知元が指定した文字数以内の終端付きデータを別バッファから転送する
 		unsafe {
 			std::ptr::copy_nonoverlapping(text.as_ptr(), item.pszText, len);
 		}
@@ -208,14 +208,14 @@ pub(super) unsafe fn display(item: &mut cc::LVITEMW) {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで選択されたメンバーを確定します。元の一覧は変更しません。 */
+/** UI スレッドで選択されたメンバーを確定します。元の一覧は変更しません */
 //------------------------------------------------------------------------------
 fn selection(list: HWND) -> Vec<Member> {
 	let mut result = Vec::new();
 	let mut row = usize::MAX;
 	// 選択行を順にたどり、次の行がなくなれば終了する
 	loop {
-		// SAFETY: 同一 UI スレッドの一覧から表示行を順に取得する。
+		// SAFETY: 同一 UI スレッドの一覧から表示行を順に取得する
 		row =
 			unsafe { wm::SendMessageW(list, cc::LVM_GETNEXTITEM, row, cc::LVNI_SELECTED as isize) }
 				as usize;
@@ -228,33 +228,33 @@ fn selection(list: HWND) -> Vec<Member> {
 	result
 }
 
-/// 主画面から独立した書庫の表示状態です。読込先とパスワードはこの画面だけが保持します。
+/// 主画面から独立した書庫の表示状態です。読込先とパスワードはこの画面だけが保持します
 pub(super) struct Dialog {
-	/// 子コントロールと専用の表示フォントを所有します。
+	/// 子コントロールと専用の表示フォントを所有します
 	frame: frame::Frame,
-	/// 書庫の仮想一覧です。
+	/// 書庫の仮想一覧です
 	list: HWND,
-	/// 処理結果の表示欄です。
+	/// 処理結果の表示欄です
 	notice: HWND,
-	/// コピー操作のボタンです。
+	/// コピー操作のボタンです
 	copy: HWND,
-	/// 主画面で移動しても変えない書庫のパスです。
+	/// 主画面で移動しても変えない書庫のパスです
 	path: PathBuf,
-	/// 読み込み中だけ結果を受信します。
+	/// 読み込み中だけ結果を受信します
 	loading: Option<mpsc::Receiver<io::Result<tree::Tree>>>,
-	/// 画面の生存中だけ対応するシェルの画像取得結果を受信します。
+	/// 画面の生存中だけ対応するシェルの画像取得結果を受信します
 	images: Option<images::Loader>,
-	/// 一時閲覧の対象と専用の受信口です。
+	/// 一時閲覧の対象と専用の受信口です
 	opening: Option<preview::Pending>,
-	/// 閲覧中の書庫でのみ利用する入力です。
+	/// 閲覧中の書庫でのみ利用する入力です
 	secret: Option<archive::Secret>,
-	/// 共有ジョブがこの画面からのコピーを受理した場合だけ真です。
+	/// 共有ジョブがこの画面からのコピーを受理した場合だけ真です
 	pub(super) copying: bool,
 }
 
 impl Drop for Dialog {
 	//------------------------------------------------------------------------------
-	/** UI スレッドで仮想一覧と借用画像の情報を解放します。受理済みのコピーには独立した選択項目が残ります。 */
+	/** UI スレッドで仮想一覧と借用画像の情報を解放します。受理済みのコピーには独立した選択項目が残ります */
 	//------------------------------------------------------------------------------
 	fn drop(&mut self) {
 		ROWS.take();
@@ -263,7 +263,7 @@ impl Drop for Dialog {
 }
 
 //------------------------------------------------------------------------------
-/** 一覧の描画通知を受けた UI スレッドで、表示中の行だけを描きます。 */
+/** 一覧の描画通知を受けた UI スレッドで、表示中の行だけを描きます */
 //------------------------------------------------------------------------------
 pub(super) fn draw(draw: &cc::NMLVCUSTOMDRAW) -> isize {
 	paint::draw(draw)
@@ -271,28 +271,28 @@ pub(super) fn draw(draw: &cc::NMLVCUSTOMDRAW) -> isize {
 
 impl Dialog {
 	//------------------------------------------------------------------------------
-	/** この画面を登録後、UI スレッドで主画面のツリーから種類別の小画像を借用します。 */
+	/** この画面を登録後、UI スレッドで主画面のツリーから種類別の小画像を借用します */
 	//------------------------------------------------------------------------------
 	pub(super) fn attach_icons(&self, tree: HWND) {
 		images::attach_stock(self.list, tree);
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで生存中の通知欄を更新します。表示失敗でもジョブの成否は変えません。 */
+	/** UI スレッドで生存中の通知欄を更新します。表示失敗でもジョブの成否は変えません */
 	//------------------------------------------------------------------------------
 	fn tell(&self, text: &str) {
-		// SAFETY: 同じ画面が所有するコントロールに同期呼び出しの間だけ文字列を貸す。
+		// SAFETY: 同じ画面が所有するコントロールに同期呼び出しの間だけ文字列を貸す
 		unsafe {
 			wm::SetWindowTextW(self.notice, wide(text).as_ptr());
 		}
 	}
 
 	//------------------------------------------------------------------------------
-	/** ワーカーの結果を一度だけ通知し、一覧の選択とスクロール位置を保ちます。 */
+	/** ワーカーの結果を一度だけ通知し、一覧の選択とスクロール位置を保ちます */
 	//------------------------------------------------------------------------------
 	pub(super) fn complete(&mut self, result: io::Result<()>, t: &crate::language::Labels) {
 		self.copying = false;
-		// SAFETY: 同じ UI スレッドで所有中のボタンを有効にする。
+		// SAFETY: 同じ UI スレッドで所有中のボタンを有効にする
 		unsafe {
 			kb::EnableWindow(self.copy, 1);
 		}
@@ -304,7 +304,7 @@ impl Dialog {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 選択した内部項目だけをコピーします。別の操作が進行中なら依頼も選択も変更しません。 */
+	/** 選択した内部項目だけをコピーします。別の操作が進行中なら依頼も選択も変更しません */
 	//------------------------------------------------------------------------------
 	fn start_copy(
 		&mut self,
@@ -334,7 +334,7 @@ impl Dialog {
 		// 受付成功後にだけコピー中の操作制限を適用する
 		if jobs.protected(request, self.secret.clone()) {
 			self.copying = true;
-			// SAFETY: 自分の画面で開始した操作に限って一覧へ入力を戻す。
+			// SAFETY: 自分の画面で開始した操作に限って一覧へ入力を戻す
 			unsafe {
 				kb::SetFocus(self.list);
 				kb::EnableWindow(self.copy, 0);
@@ -347,7 +347,7 @@ impl Dialog {
 }
 
 //------------------------------------------------------------------------------
-/** ワーカーにパスを複製して渡します。画面を閉じた場合は応答を破棄し、読み取り終了を待ちません。 */
+/** ワーカーにパスを複製して渡します。画面を閉じた場合は応答を破棄し、読み取り終了を待ちません */
 //------------------------------------------------------------------------------
 fn load(
 	source: PathBuf,
@@ -365,7 +365,7 @@ fn load(
 }
 
 //------------------------------------------------------------------------------
-/** 主画面を有効に保ったまま書庫を開きます。生成に失敗した場合は既存の画面を残します。 */
+/** 主画面を有効に保ったまま書庫を開きます。生成に失敗した場合は既存の画面を残します */
 //------------------------------------------------------------------------------
 pub(super) fn open(ui: &mut Screen, path: &Path) -> io::Result<()> {
 	// 同じ書庫の再表示では開いている画面を再利用する
@@ -373,7 +373,7 @@ pub(super) fn open(ui: &mut Screen, path: &Path) -> io::Result<()> {
 		&& dialog.path == path
 		&& (dialog.loading.is_some() || ROWS.with_borrow(|rows| rows.len() != 0))
 	{
-		// SAFETY: 開いている同一の画面を再利用し、選択を変えずに復元する。
+		// SAFETY: 開いている同一の画面を再利用し、選択を変えずに復元する
 		unsafe {
 			wm::ShowWindow(dialog.frame.handle, wm::SW_RESTORE);
 			wm::SetForegroundWindow(dialog.frame.handle);
@@ -383,7 +383,7 @@ pub(super) fn open(ui: &mut Screen, path: &Path) -> io::Result<()> {
 	}
 	match create(ui, path) {
 		Ok(dialog) => {
-			// 旧画面のキャッシュを解放した後に新しい一覧へ種類別の画像を設定する。
+			// 旧画面のキャッシュを解放した後に新しい一覧へ種類別の画像を設定する
 			ui.archive = None;
 			ui.archive.insert(dialog).attach_icons(ui.tree);
 			Ok(())
@@ -393,7 +393,7 @@ pub(super) fn open(ui: &mut Screen, path: &Path) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで専用の枠と子を作成し、非同期読み込みを始めます。失敗時は枠が子も回収します。 */
+/** UI スレッドで専用の枠と子を作成し、非同期読み込みを始めます。失敗時は枠が子も回収します */
 //------------------------------------------------------------------------------
 fn create(ui: &Screen, path: &Path) -> io::Result<Dialog> {
 	let t = ui.layout.language.labels();
@@ -457,7 +457,7 @@ fn create(ui: &Screen, path: &Path) -> io::Result<Dialog> {
 		(494, 334, 86, 26),
 	)?;
 	let style = cc::LVS_EX_FULLROWSELECT | cc::LVS_EX_DOUBLEBUFFER;
-	// SAFETY: 親が所有する初期化中の子に数値のみを同期送信する。
+	// SAFETY: 親が所有する初期化中の子に数値のみを同期送信する
 	unsafe {
 		wm::SendMessageW(
 			list,
@@ -483,7 +483,7 @@ fn create(ui: &Screen, path: &Path) -> io::Result<Dialog> {
 			cx: width * units / 12,
 			..Default::default()
 		};
-		// SAFETY: 一覧は同期呼び出し中に列名を複製する。
+		// SAFETY: 一覧は同期呼び出し中に列名を複製する
 		if unsafe { wm::SendMessageW(list, cc::LVM_INSERTCOLUMNW, i, &raw const column as isize) }
 			< 0
 		{
@@ -492,7 +492,7 @@ fn create(ui: &Screen, path: &Path) -> io::Result<Dialog> {
 	}
 
 	let loading = Some(load(path.to_owned(), None)?);
-	// SAFETY: 生存中の所有画面と一覧を UI スレッドで初回表示する。
+	// SAFETY: 生存中の所有画面と一覧を UI スレッドで初回表示する
 	unsafe {
 		wm::ShowWindow(frame.handle, wm::SW_SHOW);
 		kb::SetFocus(list);
@@ -512,14 +512,14 @@ fn create(ui: &Screen, path: &Path) -> io::Result<Dialog> {
 }
 
 //------------------------------------------------------------------------------
-/** 主画面のタイマーで現在の書庫と可視行の画像を更新します。読込失敗時は空の一覧にし、入力取消時は閉じます。 */
+/** 主画面のタイマーで現在の書庫と可視行の画像を更新します。読込失敗時は空の一覧にし、入力取消時は閉じます */
 //------------------------------------------------------------------------------
 pub(super) fn poll(ui: &mut Screen) {
 	// 画面を閉じた後に結果を反映しない
 	let Some(dialog) = ui.archive.as_mut() else {
 		return;
 	};
-	// 画像取得に失敗した画面は種類別画像を維持する。
+	// 画像取得に失敗した画面は種類別画像を維持する
 	if let Some(images) = &dialog.images {
 		images.poll(dialog.list);
 	}
@@ -573,7 +573,7 @@ pub(super) fn poll(ui: &mut Screen) {
 	};
 	let count = rows.len();
 	ROWS.replace(rows);
-	// SAFETY: 同期描画の参照元を登録後に件数を設定し、主画面の入力先には触れない。
+	// SAFETY: 同期描画の参照元を登録後に件数を設定し、主画面の入力先には触れない
 	unsafe {
 		wm::SendMessageW(dialog.list, cc::LVM_SETITEMCOUNT, count, 0);
 		kb::EnableWindow(dialog.copy, i32::from(count > 0));
@@ -582,7 +582,7 @@ pub(super) fn poll(ui: &mut Screen) {
 }
 
 //------------------------------------------------------------------------------
-/** 書庫画面に宛てた入力だけを処理します。終了待ちでは新しい閲覧やコピーを開始しません。 */
+/** 書庫画面に宛てた入力だけを処理します。終了待ちでは新しい閲覧やコピーを開始しません */
 //------------------------------------------------------------------------------
 pub(super) fn input(ui: &mut Screen, jobs: &mut Jobs, msg: &wm::MSG, closing: bool) -> bool {
 	// 書庫画面がなければ主画面の通常処理に戻す
@@ -590,7 +590,7 @@ pub(super) fn input(ui: &mut Screen, jobs: &mut Jobs, msg: &wm::MSG, closing: bo
 		return false;
 	};
 	let handle = dialog.frame.handle;
-	// SAFETY: 所有中の枠に属する入力かだけを同期確認する。
+	// SAFETY: 所有中の枠に属する入力かだけを同期確認する
 	if msg.hwnd != handle && unsafe { wm::IsChild(handle, msg.hwnd) } == 0 {
 		return false;
 	}
@@ -638,7 +638,7 @@ pub(super) fn input(ui: &mut Screen, jobs: &mut Jobs, msg: &wm::MSG, closing: bo
 				stateMask: cc::LVIS_SELECTED,
 				..Default::default()
 			};
-			// SAFETY: 一覧への同期送信中は item が有効。
+			// SAFETY: 一覧への同期送信中は item が有効
 			unsafe {
 				wm::SendMessageW(
 					list,
@@ -650,7 +650,7 @@ pub(super) fn input(ui: &mut Screen, jobs: &mut Jobs, msg: &wm::MSG, closing: bo
 		}
 
 		_ => {
-			// SAFETY: 自分の画面の未処理通知だけを標準処理へ一度渡す。
+			// SAFETY: 自分の画面の未処理通知だけを標準処理へ一度渡す
 			unsafe {
 				// 標準のダイアログ操作で消費しなかった入力だけを配送する
 				if wm::IsDialogMessageW(handle, msg) == 0 {
@@ -664,16 +664,16 @@ pub(super) fn input(ui: &mut Screen, jobs: &mut Jobs, msg: &wm::MSG, closing: bo
 }
 
 //------------------------------------------------------------------------------
-/** 一覧で指定した状態を持つ次の表示行を取得し、該当なしなら None を返します。 */
+/** 一覧で指定した状態を持つ次の表示行を取得し、該当なしなら None を返します */
 //------------------------------------------------------------------------------
 fn next_row(list: HWND, after: usize, state: u32) -> Option<usize> {
-	// SAFETY: UI スレッド上の一覧に数値だけを同期送信する。
+	// SAFETY: UI スレッド上の一覧に数値だけを同期送信する
 	usize::try_from(unsafe { wm::SendMessageW(list, cc::LVM_GETNEXTITEM, after, state as isize) })
 		.ok()
 }
 
 //------------------------------------------------------------------------------
-/** 開閉前の項目番号を基準に、表示の残る選択だけを復元して操作した行にフォーカスを置きます。 */
+/** 開閉前の項目番号を基準に、表示の残る選択だけを復元して操作した行にフォーカスを置きます */
 //------------------------------------------------------------------------------
 fn toggle(list: HWND, row: usize) {
 	let mut selected = Vec::new();
@@ -690,7 +690,7 @@ fn toggle(list: HWND, row: usize) {
 	let Some(count) = ROWS.with_borrow_mut(|tree| tree.toggle(row).then(|| tree.len())) else {
 		return;
 	};
-	// SAFETY: 可視行の組み替えが済んでから同一スレッドの一覧を更新する。再描画停止中に終了しない。
+	// SAFETY: 可視行の組み替えが済んでから同一スレッドの一覧を更新する。再描画停止中に終了しない
 	unsafe {
 		wm::SendMessageW(list, wm::WM_SETREDRAW, 0, 0);
 		let _ = super::context::select(list, usize::MAX, 0);
@@ -700,7 +700,7 @@ fn toggle(list: HWND, row: usize) {
 			count,
 			cc::LVSICF_NOSCROLL as isize,
 		);
-		// 別の枝を開くだけでフォルダ全体をコピー対象に追加しない。
+		// 別の枝を開くだけでフォルダ全体をコピー対象に追加しない
 		let mut restored = false;
 		let mut selected_here = false;
 		// 開閉前に選択した項目を新しい行番号で復元する
@@ -733,12 +733,12 @@ fn toggle(list: HWND, row: usize) {
 }
 
 //------------------------------------------------------------------------------
-/** 左右キーで親や先頭の子に移動し、一覧の選択と表示範囲を合わせます。 */
+/** 左右キーで親や先頭の子に移動し、一覧の選択と表示範囲を合わせます */
 //------------------------------------------------------------------------------
 fn focus_row(list: HWND, row: usize) {
 	let _ = super::context::select(list, usize::MAX, 0);
 	let _ = super::context::select(list, row, cc::LVIS_SELECTED | cc::LVIS_FOCUSED);
-	// SAFETY: UI スレッド上の一覧に確認済みの行番号だけを同期送信する。
+	// SAFETY: UI スレッド上の一覧に確認済みの行番号だけを同期送信する
 	unsafe {
 		wm::SendMessageW(list, cc::LVM_SETSELECTIONMARK, 0, row as isize);
 		wm::SendMessageW(list, cc::LVM_ENSUREVISIBLE, row, 0);
@@ -746,7 +746,7 @@ fn focus_row(list: HWND, row: usize) {
 }
 
 //------------------------------------------------------------------------------
-/** 表示行の開閉と親子間移動を処理し、閲覧操作時だけ対象を `open` に返します。未処理なら偽を返します。 */
+/** 表示行の開閉と親子間移動を処理し、閲覧操作時だけ対象を `open` に返します。未処理なら偽を返します */
 //------------------------------------------------------------------------------
 fn tree_input(list: HWND, msg: &wm::MSG, open: &mut Option<Member>) -> bool {
 	match msg.message {
@@ -798,7 +798,7 @@ fn tree_input(list: HWND, msg: &wm::MSG, open: &mut Option<Member>) -> bool {
 				pt: point,
 				..Default::default()
 			};
-			// SAFETY: 呼び出し中だけ書き込み可能な座標と結果の領域を貸す。
+			// SAFETY: 呼び出し中だけ書き込み可能な座標と結果の領域を貸す
 			let index =
 				unsafe { wm::SendMessageW(list, cc::LVM_SUBITEMHITTEST, 0, &raw mut hit as isize) };
 			// 空欄へのクリックを行操作から除く

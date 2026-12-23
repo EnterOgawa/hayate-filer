@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: main.rs
- * - 概要: HayateFiler の基本画面を起動します。
- * - バージョン: 01.19.00
+ * - 概要: HayateFiler の基本画面を起動します
+ * - バージョン: 01.19.01
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -43,7 +43,7 @@ const TITLE: &str = concat!("HayateFiler v", env!("CARGO_PKG_VERSION"));
 //------------------------------------------------------------------------------
 /**
  * 起動スレッドで path の個別画面設定を読みます。未作成なら None で画面固有の初期寸法を使います。
- * 存在確認または読み込みの失敗時はエラーを返し、呼び出し側で保存先を無効にします。
+ * 存在確認または読み込みの失敗時はエラーを返し、呼び出し側で保存先を無効にします
  */
 //------------------------------------------------------------------------------
 fn load_optional_size(path: &Path) -> io::Result<Option<settings::WindowSize>> {
@@ -54,29 +54,29 @@ fn load_optional_size(path: &Path) -> io::Result<Option<settings::WindowSize>> {
 
 //------------------------------------------------------------------------------
 /**
- * 最初の引数のフォルダ、または実行ファイルのあるフォルダを開きます。
+ * 最初の引数のフォルダ、または実行ファイルのあるフォルダを開きます
  *
  * # Returns
  *
- * ウィンドウを閉じた場合は成功です。
+ * ウィンドウを閉じた場合は成功です
  *
  * # Errors
  *
- * 起動・画面処理・保存・更新引き渡しの失敗を返します。読めない設定は保護し、既定の一面で起動します。
+ * 起動・画面処理・保存・更新引き渡しの失敗を返します。読めない設定は保護し、既定の一面で起動します
  *
  * # Notes
  *
  * 設定を扱う起動スレッドと UI を分け、正常終了後に変更された主画面と編集画面の外寸、最大化状態、配置、
  * 文字サイズ、一覧の表示上限、キー設定、ZIP 設定とロック済みタブを保存します。
  * 作業セットの選択名は配置と別に読み込み、読み込み失敗時は対象ごとに元のファイルを保持します。
- * シェル画像処理用のシステム DLL は存在すればプロセス終了まで保持します。
+ * シェル画像処理用のシステム DLL は存在すればプロセス終了まで保持します
  */
 //------------------------------------------------------------------------------
 fn main() -> io::Result<()> {
 	use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
-	// SAFETY: 起動スレッドで一度だけ、固定の終端付き DLL 名を System32 に限定して解決する。
+	// SAFETY: 起動スレッドで一度だけ、固定の終端付き DLL 名を System32 に限定して解決する
 	// シェル内部の非同期処理中に最後の COM 参照が消えても実行コードを解放しないよう、
-	// 参照はプロセス終了時に OS が回収する。未搭載の環境では標準のアイコン取得を続ける。
+	// 参照はプロセス終了時に OS が回収する。未搭載の環境では標準のアイコン取得を続ける
 	unsafe {
 		LoadLibraryExW(
 			windows_sys::w!("thumbcache.dll"),
@@ -129,7 +129,7 @@ fn main() -> io::Result<()> {
 	let size = window_file
 		.as_deref()
 		.and_then(|p| settings::load_window(p).ok());
-	// 未作成なら初回保存を許可し、読めない設定は保存先ごと除外する。
+	// 未作成なら初回保存を許可し、読めない設定は保存先ごと除外する
 	let editor_window = file.as_ref().and_then(|file| {
 		let path = file.with_file_name("editor-window.ini");
 		let saved = load_optional_size(&path).ok()?;
@@ -191,7 +191,7 @@ fn main() -> io::Result<()> {
 		}
 		_ => Ok(()),
 	};
-	// 編集画面を開かなかった場合や寸法が不変の場合は、他プロセスの保存結果を保持する。
+	// 編集画面を開かなかった場合や寸法が不変の場合は、他プロセスの保存結果を保持する
 	let editor_result = match (editor_window, final_editor_size) {
 		(Some((path, before)), Some(after)) if before != Some(after) => {
 			settings::save_window(&path, after)
@@ -247,11 +247,11 @@ fn main() -> io::Result<()> {
 		.and(viewer_result)
 		.and(listing_result)
 		.and(zip_result)?;
-	// 保存が完了した状態を復旧元にし、取り込んだ設定は次回起動時から利用する。
+	// 保存が完了した状態を復旧元にし、取り込んだ設定は次回起動時から利用する
 	if let Some(restore) = restore {
 		restore.apply()?;
 	}
-	// 保存失敗時には承認済みの更新も起動しない。
+	// 保存失敗時には承認済みの更新も起動しない
 	if let Some(verified) = installer {
 		verified.launch()?;
 	}

@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: session.rs
- * - 概要: テキスト編集のディスク操作、検索、表示用の読み出しを専用スレッドで直列化します。
- * - バージョン: 01.11.01
+ * - 概要: テキスト編集のディスク操作、検索、表示用の読み出しを専用スレッドで直列化します
+ * - バージョン: 01.11.02
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -40,235 +40,235 @@ use std::{
 };
 
 //------------------------------------------------------------------------------
-/** 総行数に必要な桁数と左右1桁ずつの余白を返します。未読込時は1桁として扱います。 */
+/** 総行数に必要な桁数と左右1桁ずつの余白を返します。未読込時は1桁として扱います */
 //------------------------------------------------------------------------------
 pub(super) fn gutter_columns(total: usize) -> usize {
 	total.max(1).ilog10() as usize + 3
 }
 
 //------------------------------------------------------------------------------
-/** 一覧の全幅から行番号を引き、狭い画面でも本文を最低1桁確保します。 */
+/** 一覧の全幅から行番号を引き、狭い画面でも本文を最低1桁確保します */
 //------------------------------------------------------------------------------
 pub(super) fn text_columns(columns: usize, total: usize) -> usize {
 	columns.saturating_sub(gutter_columns(total)).max(1)
 }
 
-/// 一つの編集画面で順に実行する操作です。
+/// 一つの編集画面で順に実行する操作です
 pub(super) enum Action {
-	/// 本文の表示行数と行番号を含む全桁数です。
+	/// 本文の表示行数と行番号を含む全桁数です
 	Size(usize, usize),
-	/// 編集する側を切り替えます。
+	/// 編集する側を切り替えます
 	Side(usize),
-	/// 真で現在位置を BOX の起点とし、偽で選択を残したまま延長を終了します。
+	/// 真で現在位置を BOX の起点とし、偽で選択を残したまま延長を終了します
 	BoxMode(bool),
-	/// 表示位置と選択延長、矩形指定です。
+	/// 表示位置と選択延長、矩形指定です
 	Click(usize, Point, bool, bool),
-	/// 編集側、行と表示桁、行全体の指定です。偽なら該当する単語を選択します。
+	/// 編集側、行と表示桁、行全体の指定です。偽なら該当する単語を選択します
 	Select(usize, Point, bool),
-	/// 仮想キー、Ctrl、Shift、矩形指定です。
+	/// 仮想キー、Ctrl、Shift、矩形指定です
 	Move(u16, bool, bool, bool),
-	/// 指定行へ移動します。
+	/// 指定行へ移動します
 	Jump(usize),
-	/// 現在位置または直前の括弧に対応する文字へ移動します。
+	/// 現在位置または直前の括弧に対応する文字へ移動します
 	MatchPair,
-	/// 縦または横の表示開始位置です。
+	/// 縦または横の表示開始位置です
 	Scroll(bool, usize),
-	/// 縦方向の相対移動です。
+	/// 縦方向の相対移動です
 	Wheel(isize),
-	/// 本文と矩形貼り付け指定です。
+	/// 本文と矩形貼り付け指定です
 	Insert(String, bool),
-	/// 真なら行頭タブを取り除き、偽なら選択に応じてタブを挿入します。
+	/// 真なら行頭タブを取り除き、偽なら選択に応じてタブを挿入します
 	Indent(bool),
-	/// 前または後ろの文字を削除します。
+	/// 前または後ろの文字を削除します
 	Delete(bool),
-	/// 通常の全選択です。
+	/// 通常の全選択です
 	All,
-	/// 操作中の文書から検索欄へ転記できる選択文字列を取得します。
+	/// 操作中の文書から検索欄へ転記できる選択文字列を取得します
 	Query,
-	/// 選択の有無を確認してからクリップボード用の本文を返します。
+	/// 選択の有無を確認してからクリップボード用の本文を返します
 	Copy(bool),
-	/// 取り消しまたはやり直しです。
+	/// 取り消しまたはやり直しです
 	History(bool),
-	/// 選択側を保存します。
+	/// 選択側を保存します
 	Save,
-	/// 指定した文字コードで開き直します。
+	/// 指定した文字コードで開き直します
 	Reload(usize),
-	/// タブ間隔を両側に適用します。
+	/// タブ間隔を両側に適用します
 	Tab(usize),
-	/// 検索語、置換文字列、全件指定、色番号です。
+	/// 検索語、置換文字列、全件指定、色番号です
 	Find(String, Option<String>, bool, usize),
-	/// 前の一致を探す検索語と、強調色の番号（0 は自動）です。
+	/// 前の一致を探す検索語と、強調色の番号（0 は自動）です
 	Previous(String, usize),
-	/// 強調語を解除します。
+	/// 強調語を解除します
 	Clear,
-	/// 対象ファイルの構造一覧です。
+	/// 対象ファイルの構造一覧です
 	Outline,
-	/// カーソル上の識別子の定義（真）または使用箇所（偽）を探します。
+	/// カーソル上の識別子の定義（真）または使用箇所（偽）を探します
 	Lookup(bool),
-	/// フォルダー配下の文字列検索です。
+	/// フォルダー配下の文字列検索です
 	Grep(String, usize),
-	/// 検索先のファイルと行番号へ移動します。
+	/// 検索先のファイルと行番号へ移動します
 	Hit(PathBuf, usize),
-	/// カーソル行を指定側へ反映します。
+	/// カーソル行を指定側へ反映します
 	Merge(usize),
 }
 
-/// 表示する一行です。本文は改行を含みません。
+/// 表示する一行です。本文は改行を含みません
 #[derive(Default)]
 pub(super) struct Line {
-	/// 表示するテキストです。
+	/// 表示するテキストです
 	pub text: String,
-	/// 表示範囲と重なる字句の UTF-8 バイト範囲と分類です。
+	/// 表示範囲と重なる字句の UTF-8 バイト範囲と分類です
 	pub syntax: Vec<(Range<usize>, Tone)>,
-	/// 選択中の表示桁です。
+	/// 選択中の表示桁です
 	pub selection: Option<Range<usize>>,
-	/// 同じ行番号で内容が異なるかを示します。
+	/// 同じ行番号で内容が異なるかを示します
 	pub changed: bool,
 }
 
-/// 画面一枚分の不変データです。
+/// 画面一枚分の不変データです
 pub(super) struct Page {
-	/// 表示対象です。
+	/// 表示対象です
 	pub path: PathBuf,
-	/// 画面にある行だけです。
+	/// 画面にある行だけです
 	pub lines: Vec<Line>,
-	/// 文書全体の行数です。
+	/// 文書全体の行数です
 	pub total: usize,
-	/// キャレットの位置です。
+	/// キャレットの位置です
 	pub pos: Point,
-	/// 未保存の編集の有無です。
+	/// 未保存の編集の有無です
 	pub dirty: bool,
-	/// 書き込み可能な場合だけ真です。
+	/// 書き込み可能な場合だけ真です
 	pub writable: bool,
-	/// 復号に使った文字コードです。
+	/// 復号に使った文字コードです
 	pub encoding: usize,
 }
 
-/// 同じスクロール位置で描画する画面です。
+/// 同じスクロール位置で描画する画面です
 #[derive(Default)]
 pub(super) struct View {
-	/// 左から順に並べた文書です。
+	/// 左から順に並べた文書です
 	pub pages: Vec<Page>,
-	/// 操作中の側です。
+	/// 操作中の側です
 	pub active: usize,
-	/// 表示開始行と桁です。
+	/// 表示開始行と桁です
 	pub origin: Point,
-	/// タブ間隔です。
+	/// タブ間隔です
 	pub tab: usize,
-	/// 検索語と対応する配色番号です。
+	/// 検索語と対応する配色番号です
 	pub marks: Vec<(String, usize)>,
-	/// 操作側で強調する括弧の行と表示桁です。
+	/// 操作側で強調する括弧の行と表示桁です
 	pub pair: Option<(Point, Point)>,
 }
 
-/// 一覧の表示名と移動方法を決めます。
+/// 一覧の表示名と移動方法を決めます
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ListKind {
-	/// 開いている文書の宣言です。
+	/// 開いている文書の宣言です
 	Outline,
-	/// 文字列の検索結果です。
+	/// 文字列の検索結果です
 	Grep,
-	/// 定義候補です。
+	/// 定義候補です
 	Definition,
-	/// 識別子を使用する行です。
+	/// 識別子を使用する行です
 	References,
 }
 
-/// 一覧で選択後に開く対象です。
+/// 一覧で選択後に開く対象です
 pub(super) struct Hit {
-	/// 確定した検索ファイルです。
+	/// 確定した検索ファイルです
 	pub path: PathBuf,
-	/// 対象行です。
+	/// 対象行です
 	pub row: usize,
-	/// 表示用抜粋です。
+	/// 表示用抜粋です
 	pub label: String,
 }
 
-/// 上部の進捗欄に表示する処理と単位を区別します。
+/// 上部の進捗欄に表示する処理と単位を区別します
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
-	/// 原本の読み込みはバイト数で示します。
+	/// 原本の読み込みはバイト数で示します
 	Load,
-	/// 表示位置までの構文解析は行数で示します。
+	/// 表示位置までの構文解析は行数で示します
 	Syntax,
 }
 
-/// 処理中の文書と同じ単位で測った進捗です。
+/// 処理中の文書と同じ単位で測った進捗です
 pub(super) struct Reading {
-	/// 表示する処理の種類です。
+	/// 表示する処理の種類です
 	pub phase: Phase,
-	/// 現在処理しているファイル名です。
+	/// 現在処理しているファイル名です
 	pub name: String,
-	/// 処理済みの量です。
+	/// 処理済みの量です
 	pub done: u64,
-	/// 今回の処理対象の総量です。
+	/// 今回の処理対象の総量です
 	pub total: u64,
 }
 
-/// 途中経過または操作終了時の画面を、要求と同じ順序で通知します。
+/// 途中経過または操作終了時の画面を、要求と同じ順序で通知します
 #[derive(Default)]
 pub(super) struct Reply {
-	/// 同時に処理した追加のスクロール要求数です。
+	/// 同時に処理した追加のスクロール要求数です
 	pub merged: usize,
-	/// 本文を通知済みで、追加の構文色だけを反映する応答です。
+	/// 本文を通知済みで、追加の構文色だけを反映する応答です
 	pub recolor: bool,
-	/// 途中経過のときは画面を差し替えず、完了待ち件数も変更しません。
+	/// 途中経過のときは画面を差し替えず、完了待ち件数も変更しません
 	pub reading: Option<Reading>,
-	/// 表示の更新です。
+	/// 表示の更新です
 	pub view: View,
-	/// 操作結果または失敗理由です。
+	/// 操作結果または失敗理由です
 	pub notice: String,
-	/// クリップボードへの転送と切り取り要求です。
+	/// クリップボードへの転送と切り取り要求です
 	pub clip: Option<(String, bool, bool)>,
-	/// 検索欄への転記要求です。選択対象がないときと読取失敗時は空文字、要求なしは None です。
+	/// 検索欄への転記要求です。選択対象がないときと読取失敗時は空文字、要求なしは None です
 	pub query: Option<String>,
-	/// 一覧の種別と移動先です。
+	/// 一覧の種別と移動先です
 	pub hits: Option<(ListKind, Vec<Hit>)>,
-	/// 更新を通知する保存先の親です。
+	/// 更新を通知する保存先の親です
 	pub saved: Option<PathBuf>,
 }
 
-/// 文書の所有者です。ディスク操作はこのスレッドでのみ実行します。
+/// 文書の所有者です。ディスク操作はこのスレッドでのみ実行します
 struct Session {
-	/// 完了応答と同じ受信箱に、空きがある場合だけ経過を通知します。
+	/// 完了応答と同じ受信箱に、空きがある場合だけ経過を通知します
 	progress: Option<SyncSender<Reply>>,
-	/// 読み込みに失敗した場合も再試行用に元パスを残します。
+	/// 読み込みに失敗した場合も再試行用に元パスを残します
 	paths: Vec<PathBuf>,
-	/// 開いた順の編集バッファです。
+	/// 開いた順の編集バッファです
 	buffers: Vec<Buffer>,
-	/// 両側共通の先頭行・表示桁です。
+	/// 両側共通の先頭行・表示桁です
 	origin: Point,
-	/// 本文の表示行数と行番号を含む全桁数です。
+	/// 本文の表示行数と行番号を含む全桁数です
 	size: Point,
-	/// 入力対象です。
+	/// 入力対象です
 	active: usize,
-	/// 解除した後も各文書の矩形範囲はコピーに使えるよう独立に保持します。
+	/// 解除した後も各文書の矩形範囲はコピーに使えるよう独立に保持します
 	box_mode: bool,
-	/// タブ間隔です。
+	/// タブ間隔です
 	tab: usize,
-	/// 色別の強調語です。
+	/// 色別の強調語です
 	marks: Vec<(String, usize)>,
-	/// 翻訳文言です。
+	/// 翻訳文言です
 	t: &'static Labels,
-	/// 検索・解析の中断要求です。
+	/// 検索・解析の中断要求です
 	stop: Arc<AtomicBool>,
 }
 
 impl Session {
 	//------------------------------------------------------------------------------
-	/** 明示色または順送りで検索語の配色を記憶します。 */
+	/** 明示色または順送りで検索語の配色を記憶します */
 	//------------------------------------------------------------------------------
 	fn mark(&mut self, s: &str, color: usize) {
-		// 登録済みの検索語は候補に重ねて追加せず、同じ位置を使う。
+		// 登録済みの検索語は候補に重ねて追加せず、同じ位置を使う
 		if let Some(pair) = self.marks.iter_mut().find(|p| p.0 == s) {
-			// 色を明示したときだけ変更し、自動指定では前の色を残す。
+			// 色を明示したときだけ変更し、自動指定では前の色を残す
 			if color > 0 {
 				pair.1 = color - 1;
 			}
 		} else {
 			self.marks.push((
 				s.into(),
-				// 新しい語を自動配色するときは五色を順に使う。
+				// 新しい語を自動配色するときは五色を順に使う
 				if color == 0 {
 					self.marks.len() % 5
 				} else {
@@ -278,17 +278,17 @@ impl Session {
 		}
 	}
 	//------------------------------------------------------------------------------
-	/** 変更のある文書を別ファイルの読み込みで破棄しないようにします。 */
+	/** 変更のある文書を別ファイルの読み込みで破棄しないようにします */
 	//------------------------------------------------------------------------------
 	fn load(&mut self, path: PathBuf, encoding: usize) -> io::Result<()> {
-		// 別名の読込や文字コードの変更で未保存の本文を失わないようにする。
+		// 別名の読込や文字コードの変更で未保存の本文を失わないようにする
 		if self.buffers.get(self.active).is_some_and(Buffer::dirty) {
 			return Err(io::Error::other(self.t.ed_dirty));
 		}
 		let mut last = None::<std::time::Instant>;
 		let doc = Document::open_with_progress(&path, encoding, &mut |done, total| {
 			check_stop(&self.stop)?;
-			// 短い読み込みでは表示を切り替えず、応答待ちで走査を止めない。
+			// 短い読み込みでは表示を切り替えず、応答待ちで走査を止めない
 			if total >= 1024 * 1024
 				&& done < total
 				&& let Some(tx) = &self.progress
@@ -314,12 +314,12 @@ impl Session {
 		})?;
 		check_stop(&self.stop)?;
 		let b = Buffer::from_document(&path, doc, self.tab);
-		// 先の文書の読込に失敗している場合は左右の対応を崩さない。
+		// 先の文書の読込に失敗している場合は左右の対応を崩さない
 		if self.active > self.buffers.len() {
 			return Err(io::Error::other(self.t.ed_unknown));
 		}
 		self.paths[self.active] = path;
-		// 初回だけ末尾に追加し、再読込では同じ側の文書を更新する。
+		// 初回だけ末尾に追加し、再読込では同じ側の文書を更新する
 		if self.active == self.buffers.len() {
 			self.buffers.push(b);
 		} else {
@@ -329,7 +329,7 @@ impl Session {
 		Ok(())
 	}
 	//------------------------------------------------------------------------------
-	/** 操作結果を `out` に記録します。入出力失敗時も編集内容を保ち、検索欄の要求には必ず応答します。 */
+	/** 操作結果を `out` に記録します。入出力失敗時も編集内容を保ち、検索欄の要求には必ず応答します */
 	//------------------------------------------------------------------------------
 	fn perform(&mut self, action: Action, out: &mut Reply) -> io::Result<()> {
 		let t = self.t;
@@ -364,7 +364,7 @@ impl Session {
 				return Ok(());
 			}
 			Action::Hit(ref path, _) => {
-				// 既に開いている移動先ではファイルを読み直さず編集内容を使う。
+				// 既に開いている移動先ではファイルを読み直さず編集内容を使う
 				if let Some(i) = self.paths.iter().position(|p| p == path) {
 					self.active = i;
 				} else {
@@ -389,7 +389,7 @@ impl Session {
 				return Ok(());
 			}
 			Action::Scroll(vertical, x) => {
-				// 行の移動では横位置、桁の移動では縦位置を維持する。
+				// 行の移動では横位置、桁の移動では縦位置を維持する
 				if vertical {
 					self.origin.0 = x;
 				} else {
@@ -407,7 +407,7 @@ impl Session {
 				self.active = side;
 			}
 			Action::MatchPair => {
-				// 対応する括弧がなければ現在のカーソルと選択を保つ。
+				// 対応する括弧がなければ現在のカーソルと選択を保つ
 				let Some((_, target)) = pairs::find(b, &self.stop, None)? else {
 					out.notice = t.ed_missing.into();
 					return Ok(());
@@ -432,7 +432,7 @@ impl Session {
 			}
 			Action::History(redo) => b.history(redo)?,
 			Action::Save => {
-				// 読み取り専用の文書では保存を始める前に失敗を通知する。
+				// 読み取り専用の文書では保存を始める前に失敗を通知する
 				if !b.doc.writable() {
 					return Err(io::ErrorKind::PermissionDenied.into());
 				}
@@ -442,7 +442,7 @@ impl Session {
 				return Ok(());
 			}
 			Action::Tab(n) => {
-				// 左右の文書でタブの表示幅とカーソルの桁を同じ基準にそろえる。
+				// 左右の文書でタブの表示幅とカーソルの桁を同じ基準にそろえる
 				for pane in &mut self.buffers {
 					pane.tabs(n)?;
 				}
@@ -505,11 +505,11 @@ impl Session {
 			Action::Lookup(definitions) => {
 				let (hits, skipped) =
 					references::find(&mut self.buffers, self.active, definitions, &self.stop)?;
-				// 検索できなかったファイルの件数を伝え、結果の範囲を明らかにする。
+				// 検索できなかったファイルの件数を伝え、結果の範囲を明らかにする
 				if skipped != 0 {
 					out.notice = t.search_skipped.replace("{count}", &skipped.to_string());
 				}
-				// 定義と使用箇所を区別し、結果一覧での移動方法を決められるようにする。
+				// 定義と使用箇所を区別し、結果一覧での移動方法を決められるようにする
 				let kind = if definitions {
 					ListKind::Definition
 				} else {
@@ -518,7 +518,7 @@ impl Session {
 				out.hits = Some((kind, hits));
 			}
 			Action::Grep(s, color) => {
-				// 空の検索語で配下の全ファイルを走査しない。
+				// 空の検索語で配下の全ファイルを走査しない
 				if s.is_empty() {
 					return Ok(());
 				}
@@ -540,13 +540,13 @@ impl Session {
 			Action::Merge(to) if self.buffers.len() == 2 => {
 				let row = self.buffers[self.active].pos.0;
 				let src = &mut self.buffers[1 - to];
-				// 転記元に対応行がなければ転記先の内容を消さない。
+				// 転記元に対応行がなければ転記先の内容を消さない
 				if row >= src.doc.len() {
 					return Ok(());
 				}
 				let text = src.doc.line(row)?;
 				let dst = &mut self.buffers[to];
-				// 転記先の末尾を越すときは必要な空行を挿入して行番号をそろえる。
+				// 転記先の末尾を越すときは必要な空行を挿入して行番号をそろえる
 				if row >= dst.doc.len() {
 					let gap = row + 1 - dst.doc.len();
 					dst.locate((dst.doc.len() - 1, usize::MAX), false, false)?;
@@ -567,7 +567,7 @@ impl Session {
 		Ok(())
 	}
 	//------------------------------------------------------------------------------
-	/** 比較中は長い側に合わせ、左右で本文の開始桁をそろえます。 */
+	/** 比較中は長い側に合わせ、左右で本文の開始桁をそろえます */
 	//------------------------------------------------------------------------------
 	fn total_rows(&self) -> usize {
 		self.buffers
@@ -577,7 +577,7 @@ impl Session {
 			.unwrap_or_default()
 	}
 	//------------------------------------------------------------------------------
-	/** 表示先までの構文解析が必要な側と次に確定する行を返します。 */
+	/** 表示先までの構文解析が必要な側と次に確定する行を返します */
 	//------------------------------------------------------------------------------
 	fn next_syntax(&self) -> Option<(usize, usize)> {
 		self.buffers
@@ -586,13 +586,13 @@ impl Session {
 			.find_map(|(side, buffer)| buffer.doc.next_syntax(self.origin.0).map(|row| (side, row)))
 	}
 	//------------------------------------------------------------------------------
-	/** 実際に表示する行だけを複製し、左右の差分を行単位で検出します。 */
+	/** 実際に表示する行だけを複製し、左右の差分を行単位で検出します */
 	//------------------------------------------------------------------------------
 	fn render(&mut self, out: &mut Reply) {
 		let total = self.total_rows();
 		let cols = text_columns(self.size.1, total);
 		self.origin.0 = self.origin.0.min(total.saturating_sub(self.size.0));
-		// 通常のカーソル操作では画面外の行を追加で読まない。強調失敗でも本文は表示します。
+		// 通常のカーソル操作では画面外の行を追加で読まない。強調失敗でも本文は表示します
 		let visible = self.origin.0..self.origin.0.saturating_add(self.size.0);
 		let pair = self
 			.buffers
@@ -607,10 +607,10 @@ impl Session {
 			marks: self.marks.clone(),
 			pages: vec![],
 		};
-		// 開いている文書ごとに同じ表示位置から描画用の行を集める。
+		// 開いている文書ごとに同じ表示位置から描画用の行を集める
 		for b in &mut self.buffers {
 			let mut lines = Vec::new();
-			// 遠い位置に移動したときは可視範囲だけを先に読み、前方の解析を入力待ちに回す。
+			// 遠い位置に移動したときは可視範囲だけを先に読み、前方の解析を入力待ちに回す
 			let mut syntax = if b.doc.next_syntax(self.origin.0).is_some() {
 				None
 			} else {
@@ -622,7 +622,7 @@ impl Session {
 					}
 				}
 			};
-			// 画面の先頭から最下行または文末までに絞り、不要な読み出しを避ける。
+			// 画面の先頭から最下行または文末までに絞り、不要な読み出しを避ける
 			for r in self.origin.0..(self.origin.0 + self.size.0).min(b.doc.len()) {
 				match b.doc.line(r) {
 					Ok(text) => {
@@ -631,9 +631,9 @@ impl Session {
 							selection: b.selection(r),
 							..Line::default()
 						};
-						// 先行行の解析が終わるまでは構文色を付けず本文を先に表示する。
+						// 先行行の解析が終わるまでは構文色を付けず本文を先に表示する
 						if let Some(state) = &mut syntax {
-							// 横スクロールで見えない領域も解析し、色の範囲は表示分だけを残す。
+							// 横スクロールで見えない領域も解析し、色の範囲は表示分だけを残す
 							let left = super::model::offset(&line.text, self.origin.1, self.tab);
 							let right = super::model::offset(
 								&line.text,
@@ -641,7 +641,7 @@ impl Session {
 								self.tab,
 							);
 							state.scan(&line.text, |span, tone| {
-								// 画面の横幅と交わる箇所だけを描画側に送る。
+								// 画面の横幅と交わる箇所だけを描画側に送る
 								if span.end > left && span.start <= right {
 									line.syntax.push((span, tone));
 								}
@@ -665,17 +665,17 @@ impl Session {
 				encoding: b.doc.encoding(),
 			});
 		}
-		// 比較用の文書が左右ともある場合だけ差分を表示する。
+		// 比較用の文書が左右ともある場合だけ差分を表示する
 		if let [a, b] = &mut view.pages[..] {
-			// 長い側の最後の表示行まで調べ、片側だけの行も照合する。
+			// 長い側の最後の表示行まで調べ、片側だけの行も照合する
 			for i in 0..a.lines.len().max(b.lines.len()) {
-				// 同じ行番号で本文や行の有無が違う場合を差分とする。
+				// 同じ行番号で本文や行の有無が違う場合を差分とする
 				if a.lines.get(i).map(|s| &s.text) != b.lines.get(i).map(|s| &s.text) {
-					// 左に実在する行だけに印を付け、空の行を補わない。
+					// 左に実在する行だけに印を付け、空の行を補わない
 					if let Some(line) = a.lines.get_mut(i) {
 						line.changed = true;
 					}
-					// 左の文末を越えた右だけの行にも差分を示す。
+					// 左の文末を越えた右だけの行にも差分を示す
 					if let Some(line) = b.lines.get_mut(i) {
 						line.changed = true;
 					}
@@ -687,10 +687,10 @@ impl Session {
 }
 
 //------------------------------------------------------------------------------
-/** 走査中止時は部分的な一覧を確定しません。 */
+/** 走査中止時は部分的な一覧を確定しません */
 //------------------------------------------------------------------------------
 pub(super) fn check_stop(stop: &AtomicBool) -> io::Result<()> {
-	// 走査を中断した場合は通常の入出力失敗と区別して伝える。
+	// 走査を中断した場合は通常の入出力失敗と区別して伝える
 	if stop.load(Ordering::Relaxed) {
 		Err(io::ErrorKind::Interrupted.into())
 	} else {
@@ -699,15 +699,15 @@ pub(super) fn check_stop(stop: &AtomicBool) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** 同じ軸の連続した絶対移動だけを最新位置へまとめ、次の別操作を取り置きます。 */
+/** 同じ軸の連続した絶対移動だけを最新位置へまとめ、次の別操作を取り置きます */
 //------------------------------------------------------------------------------
 fn coalesce(action: &mut Action, rx: &Receiver<Action>, next: &mut Option<Action>) -> usize {
-	// スクロール以外の操作はまとめず、一件ずつ順番に処理する。
+	// スクロール以外の操作はまとめず、一件ずつ順番に処理する
 	let Action::Scroll(vertical, position) = action else {
 		return 0;
 	};
 	let mut merged = 0;
-	// 受信済みの同じ軸の移動をまとめ、別の操作が現れた時点で止める。
+	// 受信済みの同じ軸の移動をまとめ、別の操作が現れた時点で止める
 	while let Ok(request) = rx.try_recv() {
 		match request {
 			Action::Scroll(axis, dest) if axis == *vertical => {
@@ -724,7 +724,7 @@ fn coalesce(action: &mut Action, rx: &Receiver<Action>, next: &mut Option<Action
 }
 
 //------------------------------------------------------------------------------
-/** この画面だけの要求を直列実行し、別画面へ古い応答を適用しません。 */
+/** この画面だけの要求を直列実行し、別画面へ古い応答を適用しません */
 //------------------------------------------------------------------------------
 pub(super) fn run(
 	paths: Vec<PathBuf>,
@@ -749,24 +749,24 @@ pub(super) fn run(
 	};
 	let mut next = None;
 	let mut deferred = false;
-	// この画面の操作と遅延した構文解析を順に処理し、通信路の切断で終える。
+	// この画面の操作と遅延した構文解析を順に処理し、通信路の切断で終える
 	loop {
 		let mut result = Reply::default();
-		// 新しい要求が来たら、解析済みの区間を再利用して直ちに次の操作へ移る。
+		// 新しい要求が来たら、解析済みの区間を再利用して直ちに次の操作へ移る
 		if deferred && next.is_none() {
 			match rx.recv_timeout(std::time::Duration::from_millis(35)) {
 				Ok(action) => next = Some(action),
 				Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
 				Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
 					let mut last = None::<(usize, std::time::Instant)>;
-					// 表示行まで未解析の区間を少しずつ進め、新しい入力や失敗で中断する。
+					// 表示行まで未解析の区間を少しずつ進め、新しい入力や失敗で中断する
 					while let Some((side, row)) = state.next_syntax() {
-						// 次の操作を取り置き、残りの解析より操作への応答を優先する。
+						// 次の操作を取り置き、残りの解析より操作への応答を優先する
 						if let Ok(action) = rx.try_recv() {
 							next = Some(action);
 							break;
 						}
-						// 読み込みと同様に途中通知で待たない。比較時は対象が変わった直後にも通知する。
+						// 読み込みと同様に途中通知で待たない。比較時は対象が変わった直後にも通知する
 						if last.is_none_or(|(previous, at)| {
 							previous != side || at.elapsed().as_millis() >= 75
 						}) {
@@ -782,7 +782,7 @@ pub(super) fn run(
 								done: buffer.doc.analyzed_rows() as u64,
 								total: state.origin.0 as u64,
 							};
-							// 受信箱へ進捗を渡せた場合だけ画面に更新を促す。
+							// 受信箱へ進捗を渡せた場合だけ画面に更新を促す
 							if tx
 								.try_send(Reply {
 									reading: Some(progress),
@@ -790,7 +790,7 @@ pub(super) fn run(
 								})
 								.is_ok()
 							{
-								// SAFETY: 画面には通知だけを送り、進捗の所有権は受信箱へ移している。
+								// SAFETY: 画面には通知だけを送り、進捗の所有権は受信箱へ移している
 								unsafe {
 									windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
 										owner as _,
@@ -802,9 +802,9 @@ pub(super) fn run(
 							}
 							last = Some((side, std::time::Instant::now()));
 						}
-						// 解析に失敗した区間を繰り返さず、表示できる本文を残す。
+						// 解析に失敗した区間を繰り返さず、表示できる本文を残す
 						if let Err(err) = state.buffers[side].doc.syntax_at(row, &state.stop) {
-							// 利用者が中止した解析については障害として通知しない。
+							// 利用者が中止した解析については障害として通知しない
 							if err.kind() != io::ErrorKind::Interrupted {
 								result.notice = format!("{} ({err})", t.ed_bad);
 							}
@@ -815,16 +815,16 @@ pub(super) fn run(
 				}
 			}
 		}
-		// 配色だけを追加表示する際は新しい操作を待たずに描画へ進む。
+		// 配色だけを追加表示する際は新しい操作を待たずに描画へ進む
 		if !result.recolor {
-			// 取り置いた操作を先に使い、送信元が閉じて後続がなければ終了する。
+			// 取り置いた操作を先に使い、送信元が閉じて後続がなければ終了する
 			let Some(mut action) = next.take().or_else(|| rx.recv().ok()) else {
 				break;
 			};
 			result.merged = coalesce(&mut action, &rx, &mut next);
-			// 操作の失敗後も現時点の表示と原因を画面に返す。
+			// 操作の失敗後も現時点の表示と原因を画面に返す
 			if let Err(e) = state.perform(action, &mut result) {
-				// 中止を要求どおりの結果として知らせ、その他の失敗には原因を付ける。
+				// 中止を要求どおりの結果として知らせ、その他の失敗には原因を付ける
 				result.notice = if e.kind() == io::ErrorKind::Interrupted {
 					t.ed_stopped.to_owned()
 				} else {
@@ -834,11 +834,11 @@ pub(super) fn run(
 		}
 		state.render(&mut result);
 		deferred = !result.recolor && state.next_syntax().is_some();
-		// 画面が閉じて結果を渡せない場合は更新通知を送らず処理を終える。
+		// 画面が閉じて結果を渡せない場合は更新通知を送らず処理を終える
 		if tx.send(result).is_err() {
 			break;
 		}
-		// SAFETY: 親のキューに更新だけを促す。所有権は画面ごとの受信箱が持つ。
+		// SAFETY: 親のキューに更新だけを促す。所有権は画面ごとの受信箱が持つ
 		unsafe {
 			windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
 				owner as _,

@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: layout.rs
- * - 概要: 動画と音声の再生画面を配置し、映像枠の描画と全画面表示を管理します。
- * - バージョン: 01.02.00
+ * - 概要: 動画と音声の再生画面を配置し、映像枠の描画と全画面表示を管理します
+ * - バージョン: 01.02.01
  * - 作成日: 2026/12/20
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -52,54 +52,54 @@ const NAME: usize = 1954;
 const TBM_GETPOS: u32 = wm::WM_USER;
 
 thread_local! {
-	/// 同一スレッドで描画中のみプレーヤーを借り、ウィンドウの寿命は延ばしません。
+	/// 同一スレッドで描画中のみプレーヤーを借り、ウィンドウの寿命は延ばしません
 	static VIDEO: RefCell<(HWND,Weak<RefCell<Engine>>)> = const {RefCell::new((null_mut(),Weak::new()))};
 }
 
 //------------------------------------------------------------------------------
-/** 同じ UI スレッドで所有する映像枠と再生機を関連付けます。 */
+/** 同じ UI スレッドで所有する映像枠と再生機を関連付けます */
 //------------------------------------------------------------------------------
 pub(super) fn attach(canvas: HWND, engine: &Rc<RefCell<Engine>>) {
 	VIDEO.replace((canvas, Rc::downgrade(engine)));
 }
 
-/// 再生画面と各コントロールです。
+/// 再生画面と各コントロールです
 pub(super) struct Window {
-	/// プレーヤーのトップレベル画面です。
+	/// プレーヤーのトップレベル画面です
 	pub owner: HWND,
-	/// 子ボタンの破棄まで保持する再生アイコンです。
+	/// 子ボタンの破棄まで保持する再生アイコンです
 	pub(super) icons: Icons,
-	/// 映像を描画する子です。
+	/// 映像を描画する子です
 	pub canvas: HWND,
-	/// 再生または一時停止です。
+	/// 再生または一時停止です
 	pub play: HWND,
-	/// 再生位置の指定欄です。
+	/// 再生位置の指定欄です
 	pub seek: HWND,
-	/// 音量の指定欄です。
+	/// 音量の指定欄です
 	pub volume: HWND,
-	/// 消音を切り替えます。
+	/// 消音を切り替えます
 	pub mute: HWND,
-	/// 音量の百分率です。
+	/// 音量の百分率です
 	pub level: HWND,
-	/// 操作案内またはエラーです。
+	/// 操作案内またはエラーです
 	pub status: HWND,
-	/// 現在位置と全体の長さです。
+	/// 現在位置と全体の長さです
 	pub time: HWND,
-	/// 閉じるまで各子が借用するフォントです。
+	/// 閉じるまで各子が借用するフォントです
 	font: gdi::HFONT,
-	/// 画面を全体表示する前の位置とスタイルです。
+	/// 画面を全体表示する前の位置とスタイルです
 	normal: Option<(wm::WINDOWPLACEMENT, i32)>,
-	/// 開いた時点で決めた動画または音声の寸法保存先です。
+	/// 開いた時点で決めた動画または音声の寸法保存先です
 	kind: crate::win32::viewer_size::Kind,
-	/// 映像枠が有効なら真です。
+	/// 映像枠が有効なら真です
 	video: bool,
-	/// レイアウト単位です。
+	/// レイアウト単位です
 	unit: i32,
 }
 
 impl Drop for Window {
 	//------------------------------------------------------------------------------
-	/** 再生機の終了後、専用のタイマー、子画面、フォントを解放します。 */
+	/** 再生機の終了後、専用のタイマー、子画面、フォントを解放します */
 	//------------------------------------------------------------------------------
 	fn drop(&mut self) {
 		VIDEO.with_borrow_mut(|(child, reference)| {
@@ -109,7 +109,7 @@ impl Drop for Window {
 				*reference = Weak::new();
 			}
 		});
-		// SAFETY: 所有スレッドが閉じる順序を保証し、各ハンドルを一度だけ解放する。
+		// SAFETY: 所有スレッドが閉じる順序を保証し、各ハンドルを一度だけ解放する
 		unsafe {
 			wm::KillTimer(self.owner, POLL);
 			wm::DestroyWindow(self.owner);
@@ -120,7 +120,7 @@ impl Drop for Window {
 
 impl Window {
 	//------------------------------------------------------------------------------
-	/** 所有者のフォントに合わせた独立画面を生成します。失敗時は生成済みの子も破棄します。 */
+	/** 所有者のフォントに合わせた独立画面を生成します。失敗時は生成済みの子も破棄します */
 	//------------------------------------------------------------------------------
 	pub(super) fn create(ui: &Screen, path: &Path, video: bool) -> io::Result<Self> {
 		let t = ui.layout.language.labels();
@@ -151,7 +151,7 @@ impl Window {
 					cc::TBS_NOTICKS | wm::WS_TABSTOP,
 					id,
 				)?;
-				// SAFETY: 所有するトラックバーへ整数の上限とページ幅だけを指定する。
+				// SAFETY: 所有するトラックバーへ整数の上限とページ幅だけを指定する
 				unsafe {
 					wm::SendMessageW(field, cc::TBM_SETRANGEMAX, 1, max as isize);
 					wm::SendMessageW(field, cc::TBM_SETPAGESIZE, 0, (max / 20) as isize);
@@ -170,7 +170,7 @@ impl Window {
 			let status = text(t.media_loading, STATUS)?;
 			let level = text("", LEVEL)?;
 			let time = text("00:00:00 / 00:00:00", TIME)?;
-			// SAFETY: 親子の構築完了後に数値だけを通知手続きへ渡す。後始末は子の破棄で行う。
+			// SAFETY: 親子の構築完了後に数値だけを通知手続きへ渡す。後始末は子の破棄で行う
 			unsafe {
 				let style = wm::GetWindowLongW(owner, wm::GWL_STYLE) as u32
 					| wm::WS_CLIPCHILDREN
@@ -206,7 +206,7 @@ impl Window {
 			let (font, _) = frame::make_font(ui.frame.points)?;
 			// 文字を持つ部品に共通フォントを貸す
 			for child in [title, play, stop, mute, full, close, status, level, time] {
-				// SAFETY: フォントは個々の子の破棄まで所有する。
+				// SAFETY: フォントは個々の子の破棄まで所有する
 				unsafe {
 					wm::SendMessageW(child, wm::WM_SETFONT, font as usize, 0);
 				}
@@ -227,7 +227,7 @@ impl Window {
 				video,
 				unit,
 				normal: None,
-				// 読み込み後の映像判定で保存先が変わらないように固定する。
+				// 読み込み後の映像判定で保存先が変わらないように固定する
 				kind: if video {
 					crate::win32::viewer_size::Kind::Video
 				} else {
@@ -236,7 +236,7 @@ impl Window {
 			})
 		};
 		create().inspect_err(|_| {
-			// SAFETY: 所有権を返せなかった未表示画面のみをここで破棄する。
+			// SAFETY: 所有権を返せなかった未表示画面のみをここで破棄する
 			unsafe {
 				wm::DestroyWindow(owner);
 			}
@@ -244,10 +244,10 @@ impl Window {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 所有者は操作可能なまま再生画面を前面へ出します。 */
+	/** 所有者は操作可能なまま再生画面を前面へ出します */
 	//------------------------------------------------------------------------------
 	pub(super) fn show(&self) {
-		// SAFETY: UI 所有の有効な親と子にだけ表示・入力を要求する。
+		// SAFETY: UI 所有の有効な親と子にだけ表示・入力を要求する
 		unsafe {
 			wm::ShowWindow(self.owner, self.kind.prepare(self.owner));
 			wm::SetForegroundWindow(self.owner);
@@ -256,10 +256,10 @@ impl Window {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 読み込み前やエラー時には閉じる操作だけを残します。 */
+	/** 読み込み前やエラー時には閉じる操作だけを残します */
 	//------------------------------------------------------------------------------
 	pub(super) fn enable(&self, value: bool) {
-		// SAFETY: 同じスレッドで生成した子だけを操作する。シークは時間取得後に許可する。
+		// SAFETY: 同じスレッドで生成した子だけを操作する。シークは時間取得後に許可する
 		unsafe {
 			// 読込状態に応じて操作部の有効性を一括変更する
 			for id in [PLAY, STOP, MUTE, FULL, VOLUME] {
@@ -270,13 +270,13 @@ impl Window {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 音声だけなら映像枠を隠して曲名を表示します。 */
+	/** 音声だけなら映像枠を隠して曲名を表示します */
 	//------------------------------------------------------------------------------
 	pub(super) fn video(&mut self, video: bool) -> io::Result<()> {
 		// 実際の映像の有無が想定と異なるときだけ再配置する
 		if video != self.video {
 			self.video = video;
-			// SAFETY: 所有する子の表示を切り替える。
+			// SAFETY: 所有する子の表示を切り替える
 			unsafe {
 				// 再生可能な映像の有無に表示を合わせる
 				wm::ShowWindow(self.canvas, if video { wm::SW_SHOW } else { wm::SW_HIDE });
@@ -287,14 +287,14 @@ impl Window {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 全画面解除時の復帰情報を保持中なら真です。 */
+	/** 全画面解除時の復帰情報を保持中なら真です */
 	//------------------------------------------------------------------------------
 	pub(super) fn is_full(&self) -> bool {
 		self.normal.is_some()
 	}
 
 	//------------------------------------------------------------------------------
-	/** 現在のモニターに広げるか、直前の通常・最大化状態に戻します。 */
+	/** 現在のモニターに広げるか、直前の通常・最大化状態に戻します */
 	//------------------------------------------------------------------------------
 	pub(super) fn fullscreen(&mut self, t: &Labels) -> io::Result<()> {
 		// 音声のみでの全画面化を防ぐ
@@ -302,7 +302,7 @@ impl Window {
 			return Ok(());
 		}
 		let hwnd = self.owner;
-		// SAFETY: 自画面の配置を値で退避し、モニターの借用中だけ書き込み先を貸す。
+		// SAFETY: 自画面の配置を値で退避し、モニターの借用中だけ書き込み先を貸す
 		unsafe {
 			// 退避した位置と枠があれば通常表示に戻す
 			if let Some((position, style)) = self.normal.take() {
@@ -363,21 +363,21 @@ impl Window {
 }
 
 //------------------------------------------------------------------------------
-/** 構築済みの再生画面から、指定した子を所有権を変えずに取得します。 */
+/** 構築済みの再生画面から、指定した子を所有権を変えずに取得します */
 //------------------------------------------------------------------------------
 fn child(owner: HWND, id: usize) -> HWND {
-	// SAFETY: 仮想 ID は同じスレッドで生成済みの子に対応する。
+	// SAFETY: 仮想 ID は同じスレッドで生成済みの子に対応する
 	unsafe { wm::GetDlgItem(owner, id as i32) }
 }
 
 //------------------------------------------------------------------------------
-/** 映像枠と操作部を実寸に合わせます。失敗時は再生元ファイルを変更しません。 */
+/** 映像枠と操作部を実寸に合わせます。失敗時は再生元ファイルを変更しません */
 //------------------------------------------------------------------------------
 fn arrange(owner: HWND, unit: i32) -> io::Result<()> {
 	let mut r = RECT::default();
 	let scale = |n: i32| n * unit / 12;
 	let canvas = child(owner, CANVAS);
-	// SAFETY: 所有する親のクライアント座標と、親の表示前でも子の表示指定を読み取る。
+	// SAFETY: 所有する親のクライアント座標と、親の表示前でも子の表示指定を読み取る
 	let video = unsafe {
 		check(wm::GetClientRect(owner, &mut r))?;
 		wm::GetWindowLongW(canvas, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE != 0
@@ -386,7 +386,7 @@ fn arrange(owner: HWND, unit: i32) -> io::Result<()> {
 	let base = r.bottom - scale(96);
 	let gap = scale(10);
 	let row = base + scale(34);
-	// SAFETY: 表示先に合わせ、ファイル名と全画面ボタンを表示または非表示にする。
+	// SAFETY: 表示先に合わせ、ファイル名と全画面ボタンを表示または非表示にする
 	unsafe {
 		wm::ShowWindow(
 			child(owner, NAME),
@@ -451,9 +451,9 @@ fn arrange(owner: HWND, unit: i32) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * 操作中のスライダー通知を整数に変換し、親の入力ループで処理します。
+ * 操作中のスライダー通知を整数に変換し、親の入力ループで処理します
  * # Safety
- * 生成した画面の所有スレッドだけで呼び、通知のポインターを外に持ち出しません。
+ * 生成した画面の所有スレッドだけで呼び、通知のポインターを外に持ち出しません
  */
 //------------------------------------------------------------------------------
 unsafe extern "system" fn resize(
@@ -464,7 +464,7 @@ unsafe extern "system" fn resize(
 	id: usize,
 	data: usize,
 ) -> isize {
-	// SAFETY: このサブクラスを登録した画面の子と通知だけを使用する。
+	// SAFETY: このサブクラスを登録した画面の子と通知だけを使用する
 	unsafe {
 		match msg {
 			wm::WM_NOTIFY
@@ -523,9 +523,9 @@ unsafe extern "system" fn resize(
 
 //------------------------------------------------------------------------------
 /**
- * 再描画要求中だけ対応するエンジンを借用し、映像を更新します。
+ * 再描画要求中だけ対応するエンジンを借用し、映像を更新します
  * # Safety
- * 親が UI スレッドで生成した静的コントロールに対する呼び出しだけを扱います。
+ * 親が UI スレッドで生成した静的コントロールに対する呼び出しだけを扱います
  */
 //------------------------------------------------------------------------------
 unsafe extern "system" fn paint(
@@ -536,7 +536,7 @@ unsafe extern "system" fn paint(
 	id: usize,
 	_data: usize,
 ) -> isize {
-	// SAFETY: BeginPaint の取得先と対になる EndPaint を同じ呼び出しで使う。
+	// SAFETY: BeginPaint の取得先と対になる EndPaint を同じ呼び出しで使う
 	unsafe {
 		match msg {
 			wm::WM_PAINT => {

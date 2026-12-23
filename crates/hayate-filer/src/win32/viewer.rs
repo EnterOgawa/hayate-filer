@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: viewer.rs
- * - 概要: 選択した画像を別画面で表示し、回転、拡大縮小と印刷を提供します。
- * - バージョン: 01.05.01
+ * - 概要: 選択した画像を別画面で表示し、回転、拡大縮小と印刷を提供します
+ * - バージョン: 01.05.02
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -52,7 +52,7 @@ use image::{Image, Preview};
 use print::Printer;
 use transform::View;
 
-// 所有者付き画面の WM_CLOSE も共通の取り消し番号で受け付ける。
+// 所有者付き画面の WM_CLOSE も共通の取り消し番号で受け付ける
 const CLOSE: usize = 2;
 const CANVAS: usize = 1080;
 const STATUS: usize = 1081;
@@ -66,7 +66,7 @@ const PRINT: usize = 1088;
 const POLL: usize = 1;
 
 //------------------------------------------------------------------------------
-/** 対応形式の拡張子だけを大文字小文字を区別せず判定します。ファイルにはアクセスしません。 */
+/** 対応形式の拡張子だけを大文字小文字を区別せず判定します。ファイルにはアクセスしません */
 //------------------------------------------------------------------------------
 pub(super) fn supports(path: &Path) -> bool {
 	path.extension().is_some_and(|extension| {
@@ -80,18 +80,18 @@ pub(super) fn supports(path: &Path) -> bool {
 
 //------------------------------------------------------------------------------
 /**
- * UI スレッドで開始時に選択した画像の専用画面を開きます。
+ * UI スレッドで開始時に選択した画像の専用画面を開きます
  *
  * # Arguments
  *
- * - slot は主画面のループが所有する画像画面の格納先です。
- * - ui は所有者、フォント、表示言語と、追従を開始する前の選択を提供します。
- * - path は表示対象の絶対パスです。ワーカーは開始時の値を所有します。
+ * - slot は主画面のループが所有する画像画面の格納先です
+ * - ui は所有者、フォント、表示言語と、追従を開始する前の選択を提供します
+ * - path は表示対象の絶対パスです。ワーカーは開始時の値を所有します
  *
  * # Errors
  *
  * 画面生成に失敗しても主画面の操作は維持します。読み込みと印刷の失敗は
- * 画面内で通知します。閉じた後も元画像と一覧は変更しません。
+ * 画面内で通知します。閉じた後も元画像と一覧は変更しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn open(slot: &mut Option<Viewer>, ui: &Screen, path: &Path) -> io::Result<()> {
@@ -99,7 +99,7 @@ pub(super) fn open(slot: &mut Option<Viewer>, ui: &Screen, path: &Path) -> io::R
 	if let Some(v) = slot {
 		v.change(path)?;
 		v.initial_selection = selected_image(ui).filter(|p| p != path);
-		// SAFETY: UI スレッドが所有する既存の画面を再利用する。
+		// SAFETY: UI スレッドが所有する既存の画面を再利用する
 		unsafe {
 			wm::SetForegroundWindow(v.owner);
 		}
@@ -114,13 +114,13 @@ pub(super) fn open(slot: &mut Option<Viewer>, ui: &Screen, path: &Path) -> io::R
 		layout::install(owner, modal.units)?;
 		let worker = Worker::start(path)?;
 		let (font, _) = frame::make_font(ui.frame.points)?;
-		// 主画面のフォント交換に備え、全ての子を専用フォントへ切り替える。
+		// 主画面のフォント交換に備え、全ての子を専用フォントへ切り替える
 		for child in controls.buttons.iter().copied().chain([
 			controls.close,
 			controls.status,
 			controls.canvas,
 		]) {
-			// SAFETY: 同一画面の子だけに貸し、全ての子の破棄後に Viewer が解放する。
+			// SAFETY: 同一画面の子だけに貸し、全ての子の破棄後に Viewer が解放する
 			unsafe {
 				wm::SendMessageW(child, wm::WM_SETFONT, font as usize, 0);
 			}
@@ -147,7 +147,7 @@ pub(super) fn open(slot: &mut Option<Viewer>, ui: &Screen, path: &Path) -> io::R
 	let mut viewer = match result {
 		Ok(v) => v,
 		Err(error) => {
-			// SAFETY: 所有権を移せなかった非表示画面と生成済みの子だけを破棄する。
+			// SAFETY: 所有権を移せなかった非表示画面と生成済みの子だけを破棄する
 			unsafe {
 				wm::DestroyWindow(owner);
 			}
@@ -155,7 +155,7 @@ pub(super) fn open(slot: &mut Option<Viewer>, ui: &Screen, path: &Path) -> io::R
 		}
 	};
 	viewer.load()?;
-	// SAFETY: 画像の生成に成功した同一スレッドの画面と閉じるボタンを使用する。
+	// SAFETY: 画像の生成に成功した同一スレッドの画面と閉じるボタンを使用する
 	unsafe {
 		wm::ShowWindow(owner, super::viewer_size::Kind::Image.prepare(owner));
 		kb::SetFocus(viewer.controls.close);
@@ -165,26 +165,26 @@ pub(super) fn open(slot: &mut Option<Viewer>, ui: &Screen, path: &Path) -> io::R
 }
 
 //------------------------------------------------------------------------------
-/** フォントの拡大時にも操作部を残し、所有者側モニターの作業領域に合わせて初期寸法を返します。 */
+/** フォントの拡大時にも操作部を残し、所有者側モニターの作業領域に合わせて初期寸法を返します */
 //------------------------------------------------------------------------------
 pub(super) fn dialog_size(ui: &Screen) -> (i32, i32) {
 	dialog_size_with_limit(ui, 880, 620)
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで主画面の作業領域を調べ、指定の上限内で初期寸法を返します。取得できなければ標準寸法を使います。 */
+/** UI スレッドで主画面の作業領域を調べ、指定の上限内で初期寸法を返します。取得できなければ標準寸法を使います */
 //------------------------------------------------------------------------------
 pub(super) fn dialog_size_with_limit(ui: &Screen, width: i32, height: i32) -> (i32, i32) {
 	let mut info = gdi::MONITORINFO {
 		cbSize: size_of::<gdi::MONITORINFO>() as u32,
 		..Default::default()
 	};
-	// SAFETY: 親画面からシステム所有のモニターを取得し、サイズを初期化した出力先を貸す。
+	// SAFETY: 親画面からシステム所有のモニターを取得し、サイズを初期化した出力先を貸す
 	let ok = unsafe {
 		let monitor = gdi::MonitorFromWindow(ui.frame.handle, gdi::MONITOR_DEFAULTTONEAREST);
 		gdi::GetMonitorInfoW(monitor, &mut info)
 	};
-	// モニター情報が使えないときにも操作可能な寸法で開く。
+	// モニター情報が使えないときにも操作可能な寸法で開く
 	if ok == 0 {
 		return (720, 480);
 	}
@@ -196,33 +196,33 @@ pub(super) fn dialog_size_with_limit(ui: &Screen, width: i32, height: i32) -> (i
 	)
 }
 
-/// UI スレッドでの監視中にワーカーへ渡す一件分の要求です。
+/// UI スレッドでの監視中にワーカーへ渡す一件分の要求です
 enum Request {
-	/// 画面の表示枠だけを生成します。
+	/// 画面の表示枠だけを生成します
 	Draw(View, (i32, i32)),
-	/// 選択されたプリンターと操作時点の表示方向を固定します。
+	/// 選択されたプリンターと操作時点の表示方向を固定します
 	Print(Printer, View),
 }
 
-/// 一件分の処理結果です。切断された場合、未表示の画像は自動解放されます。
+/// 一件分の処理結果です。切断された場合、未表示の画像は自動解放されます
 enum Reply {
-	/// 元の画像寸法と画面用の画像です。
+	/// 元の画像寸法と画面用の画像です
 	Ready((i32, i32), Preview),
-	/// 印刷ジョブを送信済みです。
+	/// 印刷ジョブを送信済みです
 	Printed,
 }
 
-/// 一つの画面に固有の上限付き経路です。要求側の切断で作業ループを終了します。
+/// 一つの画面に固有の上限付き経路です。要求側の切断で作業ループを終了します
 struct Worker {
-	/// 未完了の要求は一つだけにし、連続操作は UI 上でまとめます。
+	/// 未完了の要求は一つだけにし、連続操作は UI 上でまとめます
 	requests: SyncSender<Request>,
-	/// 受信時は待たず、閉じる際には読み込み中の結果も破棄します。
+	/// 受信時は待たず、閉じる際には読み込み中の結果も破棄します
 	replies: Receiver<io::Result<Reply>>,
 }
 
 impl Worker {
 	//------------------------------------------------------------------------------
-	/** 対象のパスを固定し、一枚のデコードから始めます。起動失敗時は経路を閉じます。 */
+	/** 対象のパスを固定し、一枚のデコードから始めます。起動失敗時は経路を閉じます */
 	//------------------------------------------------------------------------------
 	fn start(path: &Path) -> io::Result<Self> {
 		let (requests, rx) = mpsc::sync_channel(1);
@@ -231,21 +231,21 @@ impl Worker {
 		std::thread::Builder::new()
 			.name("image-viewer".to_owned())
 			.spawn(move || {
-				// 最初の要求を受け取ってから読み込む。失敗も同じ受信経路へ返す。
+				// 最初の要求を受け取ってから読み込む。失敗も同じ受信経路へ返す
 				let Ok(mut request) = rx.recv() else {
 					return;
 				};
 				let source = match Image::load(&name) {
 					Ok(image) => image,
 					Err(error) => {
-						// 読み込み中に閉じた画面へは結果を通知する必要がない。
+						// 読み込み中に閉じた画面へは結果を通知する必要がない
 						let _ = tx.send(Err(error));
 						return;
 					}
 				};
-				// 画面ごとの送信側が閉じたら画像と GDI+ を所有スレッドで解放する。
+				// 画面ごとの送信側が閉じたら画像と GDI+ を所有スレッドで解放する
 				loop {
-					// 表示と印刷は同じデコード結果を順番に参照し、元ファイルを開き直さない。
+					// 表示と印刷は同じデコード結果を順番に参照し、元ファイルを開き直さない
 					let result = match request {
 						Request::Draw(view, area) => source
 							.preview(area, view)
@@ -254,11 +254,11 @@ impl Worker {
 							source.print(printer, view).map(|()| Reply::Printed)
 						}
 					};
-					// UI が終了したときは未表示のビットマップもここで回収する。
+					// UI が終了したときは未表示のビットマップもここで回収する
 					if tx.send(result).is_err() {
 						break;
 					}
-					// 閉じる操作は要求経路の閉鎖で通知される。
+					// 閉じる操作は要求経路の閉鎖で通知される
 					let Ok(next) = rx.recv() else {
 						break;
 					};
@@ -269,11 +269,11 @@ impl Worker {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 同時に一件だけ受け付けます。監視を開始できない場合、印刷を含めた処理を実行しません。 */
+	/** 同時に一件だけ受け付けます。監視を開始できない場合、印刷を含めた処理を実行しません */
 	//------------------------------------------------------------------------------
 	fn submit(&self, owner: HWND, request: Request) -> io::Result<()> {
 		check(i32::from(
-			// SAFETY: UI 所有の画面に登録し、コールバックやポインターを渡さない。
+			// SAFETY: UI 所有の画面に登録し、コールバックやポインターを渡さない
 			unsafe { wm::SetTimer(owner, POLL, 25, None) } != 0,
 		))?;
 		self.requests
@@ -282,31 +282,31 @@ impl Worker {
 	}
 }
 
-/// UI スレッドが画面の生存中に借用するコントロールと、表示中の画像です。
+/// UI スレッドが画面の生存中に借用するコントロールと、表示中の画像です
 struct Controls {
-	/// 親が所有する画像用 STATIC です。
+	/// 親が所有する画像用 STATIC です
 	canvas: HWND,
-	/// 画面に設定した元の画像です。STATIC が複製した場合は両方を回収します。
+	/// 画面に設定した元の画像です。STATIC が複製した場合は両方を回収します
 	displayed: Option<Preview>,
-	/// 画面用の描画寸法です。
+	/// 画面用の描画寸法です
 	area: (i32, i32),
-	/// 読み込み・表示・印刷状態を表示します。
+	/// 読み込み・表示・印刷状態を表示します
 	status: HWND,
-	/// 読み込み前と印刷中は操作を制限します。
+	/// 読み込み前と印刷中は操作を制限します
 	buttons: Vec<HWND>,
-	/// 読み込み中でも閉じることができるボタンです。
+	/// 読み込み中でも閉じることができるボタンです
 	close: HWND,
 }
 
 impl Controls {
 	//------------------------------------------------------------------------------
-	/** 共通の画面で指定寸法に子を作り、生成途中の失敗時は親に回収を任せます。 */
+	/** 共通の画面で指定寸法に子を作り、生成途中の失敗時は親に回収を任せます */
 	//------------------------------------------------------------------------------
 	fn new(modal: &Modal<'_>, t: &Labels, (width, height): (i32, i32)) -> io::Result<Self> {
 		let mut buttons = Vec::new();
 		let mut x = 10;
 		let button_width = ((width - 20 - 7 * 5) / 8).min(90);
-		// 操作を上端、画像を中央、状態欄を下端に配置する。
+		// 操作を上端、画像を中央、状態欄を下端に配置する
 		for (id, label) in [
 			(LEFT, t.viewer_left),
 			(RIGHT, t.viewer_right),
@@ -363,22 +363,22 @@ impl Controls {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 表示と印刷の各ボタンを同時に切り替えます。閉じる操作は別管理です。 */
+	/** 表示と印刷の各ボタンを同時に切り替えます。閉じる操作は別管理です */
 	//------------------------------------------------------------------------------
 	fn enable(&self, enabled: bool) {
-		// UI 所有の各ボタンを同じ状態へそろえる。
+		// UI 所有の各ボタンを同じ状態へそろえる
 		for &button in &self.buttons {
-			// SAFETY: 共通画面の子を生成したスレッド上だけで変更する。
+			// SAFETY: 共通画面の子を生成したスレッド上だけで変更する
 			unsafe { kb::EnableWindow(button, i32::from(enabled)) };
 		}
 	}
 
 	//------------------------------------------------------------------------------
-	/** 同期的に画像を付け替え、STATIC がアルファ付き画像を複製した場合も旧画像を回収します。 */
+	/** 同期的に画像を付け替え、STATIC がアルファ付き画像を複製した場合も旧画像を回収します */
 	//------------------------------------------------------------------------------
 	fn replace(&mut self, next: Option<Preview>) {
 		let raw = next.as_ref().map_or(0, |bmp| bmp.0 as isize);
-		// SAFETY: UI 所有の STATIC に借用させ、次の入れ替え時まで元のハンドルを保持する。
+		// SAFETY: UI 所有の STATIC に借用させ、次の入れ替え時まで元のハンドルを保持する
 		let previous = unsafe {
 			wm::SendMessageW(
 				self.canvas,
@@ -387,7 +387,7 @@ impl Controls {
 				raw,
 			)
 		};
-		// OS が複製した画像は元と異なるため、取り外した側で別途破棄する。
+		// OS が複製した画像は元と異なるため、取り外した側で別途破棄する
 		if previous != 0
 			&& self
 				.displayed
@@ -400,39 +400,39 @@ impl Controls {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 状態を MS UI Gothic の子に反映します。失敗しても画像とファイルは変更しません。 */
+	/** 状態を MS UI Gothic の子に反映します。失敗しても画像とファイルは変更しません */
 	//------------------------------------------------------------------------------
 	fn notice(&self, message: &str) -> io::Result<()> {
-		// SAFETY: 終端済み UTF-16 を同期中だけ貸し、子が内容を複製する。
+		// SAFETY: 終端済み UTF-16 を同期中だけ貸し、子が内容を複製する
 		check(unsafe { wm::SetWindowTextW(self.status, wide(message).as_ptr()) })
 	}
 }
 
-/// 処理中の描画条件と、印刷の完了待ちを別々に管理します。
+/// 処理中の描画条件と、印刷の完了待ちを別々に管理します
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
-	/// 直近の結果を表示済みです。
+	/// 直近の結果を表示済みです
 	Idle,
-	/// 要求時に確定した条件です。後続の操作があれば描画結果を更新します。
+	/// 要求時に確定した条件です。後続の操作があれば描画結果を更新します
 	Drawing(View, (i32, i32)),
-	/// 確定した印刷は画面終了要求でも破棄しません。
+	/// 確定した印刷は画面終了要求でも破棄しません
 	Printing,
 }
 
 //------------------------------------------------------------------------------
-/** 操作ボタンとキーボードを共通の番号に変換します。対象外は標準処理へ渡します。 */
+/** 操作ボタンとキーボードを共通の番号に変換します。対象外は標準処理へ渡します */
 //------------------------------------------------------------------------------
 fn command(msg: &wm::MSG) -> Option<usize> {
-	// 親クラスがコピーしたボタン通知と WM_CLOSE は同じ番号で受け付ける。
+	// 親クラスがコピーしたボタン通知と WM_CLOSE は同じ番号で受け付ける
 	if msg.message == frame::COMMAND {
 		return Some(msg.wParam & 0xffff);
 	}
-	// 編集欄のない画面でキーを押した時だけ割り当てを判定する。
+	// 編集欄のない画面でキーを押した時だけ割り当てを判定する
 	if msg.message != wm::WM_KEYDOWN {
 		return None;
 	}
 	let key = keys::pressed(msg.wParam);
-	// キー長押しで不用意に印刷を繰り返さない。
+	// キー長押しで不用意に印刷を繰り返さない
 	match key.code {
 		kb::VK_ESCAPE => Some(CLOSE),
 		kb::VK_ADD | kb::VK_OEM_PLUS => Some(LARGER),
@@ -445,18 +445,18 @@ fn command(msg: &wm::MSG) -> Option<usize> {
 	}
 }
 
-/// 一枚の表示中だけ蓄積するマウスの移動とホイールの端数です。
+/// 一枚の表示中だけ蓄積するマウスの移動とホイールの端数です
 #[derive(Default)]
 struct Mouse {
-	/// マウス捕捉開始後の直近の座標です。
+	/// マウス捕捉開始後の直近の座標です
 	drag: Option<(i32, i32)>,
-	/// ホイール一目盛りに達しない回転量です。
+	/// ホイール一目盛りに達しない回転量です
 	wheel: i32,
 }
 
 impl Mouse {
 	//------------------------------------------------------------------------------
-	/** キャンバスの捕捉とホイール操作だけを処理し、表示範囲内で移動または拡大縮小します。 */
+	/** キャンバスの捕捉とホイール操作だけを処理し、表示範囲内で移動または拡大縮小します */
 	//------------------------------------------------------------------------------
 	fn update(
 		&mut self,
@@ -465,38 +465,38 @@ impl Mouse {
 		source: (i32, i32),
 		view: &mut View,
 	) -> bool {
-		// ホイールはボタンにフォーカスがあってもこの画面の倍率に反映する。
+		// ホイールはボタンにフォーカスがあってもこの画面の倍率に反映する
 		if msg.message == wm::WM_MOUSEWHEEL {
 			self.wheel += i32::from((msg.wParam >> 16) as i16);
-			// 高精度ホイールの端数は保持し、一目盛りごとに一段階だけ変える。
+			// 高精度ホイールの端数は保持し、一目盛りごとに一段階だけ変える
 			while self.wheel.abs() >= wm::WHEEL_DELTA as i32 {
 				view.zoom(source, ui.area, self.wheel > 0);
 				self.wheel -= self.wheel.signum() * wm::WHEEL_DELTA as i32;
 			}
 			return true;
 		}
-		// 他の子のボタン操作を奪わない。
+		// 他の子のボタン操作を奪わない
 		if msg.hwnd != ui.canvas {
 			return false;
 		}
 		let point = (msg.pt.x, msg.pt.y);
-		// 捕捉が失われた後の移動はスクロールに使用しない。
+		// 捕捉が失われた後の移動はスクロールに使用しない
 		match msg.message {
 			wm::WM_LBUTTONDOWN => {
-				// SAFETY: UI が所有する子に限り一時的に捕捉する。子の破棄でも解除される。
+				// SAFETY: UI が所有する子に限り一時的に捕捉する。子の破棄でも解除される
 				unsafe { kb::SetCapture(ui.canvas) };
 				self.drag = Some(point);
 			}
-			// SAFETY: 現スレッドの借用中の捕捉先を比較するだけである。
+			// SAFETY: 現スレッドの借用中の捕捉先を比較するだけである
 			wm::WM_MOUSEMOVE if unsafe { kb::GetCapture() } == ui.canvas => {
-				// 捕捉開始後の差分だけを表示原点に加算する。
+				// 捕捉開始後の差分だけを表示原点に加算する
 				if let Some((x, y)) = self.drag.replace(point) {
 					view.pan(source, ui.area, (point.0 - x, point.1 - y));
 				}
 			}
 			wm::WM_LBUTTONUP => {
 				self.drag = None;
-				// SAFETY: 自分のキャンバスを捕捉しているときに限り解除する。
+				// SAFETY: 自分のキャンバスを捕捉しているときに限り解除する
 				unsafe {
 					// 描画領域自身のマウス捕捉だけを解除する
 					if kb::GetCapture() == ui.canvas {
@@ -511,49 +511,49 @@ impl Mouse {
 }
 
 //------------------------------------------------------------------------------
-/// 主画面とメッセージループを共有する画像画面です。UI スレッドでのみ保持します。
+/// 主画面とメッセージループを共有する画像画面です。UI スレッドでのみ保持します
 pub(super) struct Viewer {
-	/// 自身が所有する画面です。
+	/// 自身が所有する画面です
 	owner: HWND,
-	/// 主画面の設定変更から独立したフォントです。
+	/// 主画面の設定変更から独立したフォントです
 	font: gdi::HFONT,
-	/// 操作ボタンと表示領域です。
+	/// 操作ボタンと表示領域です
 	controls: Controls,
-	/// 現在の画像に対応する専用通信路です。
+	/// 現在の画像に対応する専用通信路です
 	worker: Worker,
-	/// 表示開始時の言語です。
+	/// 表示開始時の言語です
 	labels: &'static Labels,
-	/// 読み込みを開始した画像の絶対パスです。
+	/// 読み込みを開始した画像の絶対パスです
 	path: std::path::PathBuf,
-	/// 処理中に選択された最後の画像です。
+	/// 処理中に選択された最後の画像です
 	pending: Option<std::path::PathBuf>,
-	/// 次に表示する条件です。
+	/// 次に表示する条件です
 	view: View,
-	/// 表示済みの条件です。
+	/// 表示済みの条件です
 	shown: View,
-	/// 読み込み成功時の画像寸法です。
+	/// 読み込み成功時の画像寸法です
 	source: Option<(i32, i32)>,
-	/// ホイールとドラッグの状態です。
+	/// ホイールとドラッグの状態です
 	mouse: Mouse,
-	/// ワーカーの処理段階です。
+	/// ワーカーの処理段階です
 	phase: Phase,
-	/// 印刷処理と重なった寸法変更を終了後に一度だけ描画します。
+	/// 印刷処理と重なった寸法変更を終了後に一度だけ描画します
 	resize_after_print: bool,
-	/// 最新の描画後に印刷します。
+	/// 最新の描画後に印刷します
 	print_requested: bool,
-	/// 印刷終了後に閉じます。
+	/// 印刷終了後に閉じます
 	closing: bool,
-	/// 書庫などから明示的に開いた時点で、主画面に残っていた別の選択です。
+	/// 書庫などから明示的に開いた時点で、主画面に残っていた別の選択です
 	initial_selection: Option<std::path::PathBuf>,
 }
 
 impl Drop for Viewer {
 	//------------------------------------------------------------------------------
-	/** 表示中のビットマップを切り離し、画面と専用フォントを順に解放します。 */
+	/** 表示中のビットマップを切り離し、画面と専用フォントを順に解放します */
 	//------------------------------------------------------------------------------
 	fn drop(&mut self) {
 		self.controls.replace(None);
-		// SAFETY: 専用フォントの借用は全子の破棄まで。ワーカーは HWND を保持しない。
+		// SAFETY: 専用フォントの借用は全子の破棄まで。ワーカーは HWND を保持しない
 		unsafe {
 			wm::DestroyWindow(self.owner);
 			gdi::DeleteObject(self.font);
@@ -562,7 +562,7 @@ impl Drop for Viewer {
 }
 
 //------------------------------------------------------------------------------
-/** 主画面の終了時に受理済みの印刷だけを非同期で待ちます。待機中は真です。 */
+/** 主画面の終了時に受理済みの印刷だけを非同期で待ちます。待機中は真です */
 //------------------------------------------------------------------------------
 pub(super) fn closing(slot: &mut Option<Viewer>) -> bool {
 	// 印刷中は印刷結果を回収するまで画面を保持する
@@ -577,12 +577,12 @@ pub(super) fn closing(slot: &mut Option<Viewer>) -> bool {
 }
 
 //------------------------------------------------------------------------------
-/** 主画面のタイマーで単一選択の変更を追跡します。開く前の選択や画像以外では表示を維持します。 */
+/** 主画面のタイマーで単一選択の変更を追跡します。開く前の選択や画像以外では表示を維持します */
 //------------------------------------------------------------------------------
 pub(super) fn follow(slot: &mut Option<Viewer>, ui: &Screen) {
 	// 閉じた画面の描画結果を待たない
 	let Some(v) = slot else { return };
-	// 処理中の画像を再読込せず、直前の描画または印刷が終わった時点で更新する。
+	// 処理中の画像を再読込せず、直前の描画または印刷が終わった時点で更新する
 	if !v.closing
 		&& v.phase == Phase::Idle
 		&& v.source.is_some()
@@ -615,14 +615,14 @@ pub(super) fn follow(slot: &mut Option<Viewer>, ui: &Screen) {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで主画面の単一選択を調べ、表示できる画像のパスだけを返します。 */
+/** UI スレッドで主画面の単一選択を調べ、表示できる画像のパスだけを返します */
 //------------------------------------------------------------------------------
 fn selected_image(ui: &Screen) -> Option<std::path::PathBuf> {
 	let pane = &ui.panes[ui.active];
 	let (_, index) = super::list::selected_entry(pane)?;
 	let entry = &pane.entries[index];
 	if entry.is_dir
-		// SAFETY: UI スレッドが所有する一覧へポインターを渡さず選択数だけを照会する。
+		// SAFETY: UI スレッドが所有する一覧へポインターを渡さず選択数だけを照会する
 		|| unsafe {
 			wm::SendMessageW(
 				pane.list,
@@ -639,12 +639,12 @@ fn selected_image(ui: &Screen) -> Option<std::path::PathBuf> {
 }
 
 //------------------------------------------------------------------------------
-/** ビューアーとその子のメッセージのみ配送し、終了または配送エラー時には画像画面だけを閉じます。 */
+/** ビューアーとその子のメッセージのみ配送し、終了または配送エラー時には画像画面だけを閉じます */
 //------------------------------------------------------------------------------
 pub(super) fn input(slot: &mut Option<Viewer>, msg: &wm::MSG) -> bool {
 	// 閲覧画面のないときは呼び出し元で入力を処理する
 	let Some(v) = slot else { return false };
-	// SAFETY: UI スレッド所有の画面と宛先の親子関係だけを調べる。
+	// SAFETY: UI スレッド所有の画面と宛先の親子関係だけを調べる
 	if msg.hwnd != v.owner && unsafe { wm::IsChild(v.owner, msg.hwnd) } == 0 {
 		return false;
 	}
@@ -657,7 +657,7 @@ pub(super) fn input(slot: &mut Option<Viewer>, msg: &wm::MSG) -> bool {
 
 impl Viewer {
 	//------------------------------------------------------------------------------
-	/** 最新の表示条件と表示枠を一組で渡し、失敗時は処理中の状態に移行しません。 */
+	/** 最新の表示条件と表示枠を一組で渡し、失敗時は処理中の状態に移行しません */
 	//------------------------------------------------------------------------------
 	fn draw(&mut self) -> io::Result<()> {
 		let area = self.controls.area;
@@ -667,7 +667,7 @@ impl Viewer {
 		Ok(())
 	}
 	//------------------------------------------------------------------------------
-	/** UI スレッドで表示を初期化して読み込みを依頼します。失敗時は画像を表示しません。 */
+	/** UI スレッドで表示を初期化して読み込みを依頼します。失敗時は画像を表示しません */
 	//------------------------------------------------------------------------------
 	fn load(&mut self) -> io::Result<()> {
 		let name = self.path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
@@ -677,7 +677,7 @@ impl Viewer {
 			name.to_string_lossy(),
 			crate::TITLE
 		);
-		// SAFETY: この画面が所有する HWND に終端付きタイトルを同期で設定する。
+		// SAFETY: この画面が所有する HWND に終端付きタイトルを同期で設定する
 		check(unsafe { wm::SetWindowTextW(self.owner, wide(&title).as_ptr()) })?;
 		self.controls.enable(false);
 		self.controls.replace(None);
@@ -692,7 +692,7 @@ impl Viewer {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 描画と印刷を並行させず、最新の選択だけに切り替えます。開始失敗時は既存のワーカーを保持します。 */
+	/** 描画と印刷を並行させず、最新の選択だけに切り替えます。開始失敗時は既存のワーカーを保持します */
 	//------------------------------------------------------------------------------
 	fn change(&mut self, path: &Path) -> io::Result<()> {
 		// 元の画像を選び直した場合は遅延切替を取り消す
@@ -715,13 +715,13 @@ impl Viewer {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 最新の描画後に印刷先を選び、確認済みの内容だけを送ります。取消時は表示を維持します。 */
+	/** 最新の描画後に印刷先を選び、確認済みの内容だけを送ります。取消時は表示を維持します */
 	//------------------------------------------------------------------------------
 	fn print_if_ready(&mut self) -> io::Result<()> {
-		// 回転直後の印刷でも、要求時に固定した条件の描画を終えてから印刷先を選ぶ。
+		// 回転直後の印刷でも、要求時に固定した条件の描画を終えてから印刷先を選ぶ
 		if self.print_requested && self.phase == Phase::Idle {
 			self.print_requested = false;
-			// 印刷先の選択を取り消した場合は表示中の内容をすべて維持する。
+			// 印刷先の選択を取り消した場合は表示中の内容をすべて維持する
 			match Printer::select(self.owner) {
 				Ok(Some(printer)) => {
 					self.controls.notice(self.labels.viewer_printing)?;
@@ -738,13 +738,13 @@ impl Viewer {
 		Ok(())
 	}
 	//------------------------------------------------------------------------------
-	/** UI スレッドで一件を処理します。閉じる場合は偽、配送失敗時はエラーを返します。 */
+	/** UI スレッドで一件を処理します。閉じる場合は偽、配送失敗時はエラーを返します */
 	//------------------------------------------------------------------------------
 	fn process(&mut self, msg: &wm::MSG) -> io::Result<bool> {
-		// 同期レイアウトで確定した最新の枠だけを描画対象とする。
+		// 同期レイアウトで確定した最新の枠だけを描画対象とする
 		if msg.message == frame::RESIZE && msg.hwnd == self.owner {
 			let mut rect = Default::default();
-			// SAFETY: UI 所有の表示領域を、同期再配置の完了後に読み取る。
+			// SAFETY: UI 所有の表示領域を、同期再配置の完了後に読み取る
 			check(unsafe { wm::GetClientRect(self.controls.canvas, &mut rect) })?;
 			let area = (rect.right, rect.bottom);
 			// 最小化による空の寸法で表示領域を上書きしない
@@ -762,7 +762,7 @@ impl Viewer {
 			}
 			return Ok(true);
 		}
-		// 処理中の一件の結果だけを取り出し、終了したら監視も止める。
+		// 処理中の一件の結果だけを取り出し、終了したら監視も止める
 		if msg.message == wm::WM_TIMER
 			&& msg.hwnd == self.owner
 			&& msg.wParam == POLL
@@ -773,7 +773,7 @@ impl Viewer {
 				Err(TryRecvError::Empty) => return Ok(true),
 				Err(TryRecvError::Disconnected) => Err(io::ErrorKind::BrokenPipe.into()),
 			};
-			// SAFETY: 所有画面の完了監視タイマーだけを解除する。
+			// SAFETY: 所有画面の完了監視タイマーだけを解除する
 			unsafe { wm::KillTimer(self.owner, POLL) };
 			// 印刷や終了の待機中に追加の表示要求を出さない
 			if !self.print_requested
@@ -785,7 +785,7 @@ impl Viewer {
 				self.change(&path)?;
 				return Ok(true);
 			}
-			// 入力が先行したなら古い画像を表示せず、最新の条件だけで描画を要求する。
+			// 入力が先行したなら古い画像を表示せず、最新の条件だけで描画を要求する
 			if let Phase::Drawing(requested, area) = self.phase
 				&& result.is_ok()
 				&& (requested != self.view || area != self.controls.area)
@@ -793,7 +793,7 @@ impl Viewer {
 				self.draw()?;
 				return Ok(true);
 			}
-			// 失敗時は既に表示された画像を維持し、読み込めていないときは操作を許可しない。
+			// 失敗時は既に表示された画像を維持し、読み込めていないときは操作を許可しない
 			match result {
 				Ok(Reply::Ready(size, picture)) => {
 					self.source = Some(size);
@@ -812,7 +812,7 @@ impl Viewer {
 					self.controls.notice(self.labels.viewer_failed)?;
 				}
 			}
-			// 印刷確定後の終了要求は受理済みジョブの処理が終わった時点で反映する。
+			// 印刷確定後の終了要求は受理済みジョブの処理が終わった時点で反映する
 			if self.closing {
 				return Ok(false);
 			}
@@ -833,22 +833,22 @@ impl Viewer {
 		}
 
 		let action = command(msg);
-		// 読み込みと描画は待たずに受信側を閉じ、印刷だけは終了前に結果を受け取る。
+		// 読み込みと描画は待たずに受信側を閉じ、印刷だけは終了前に結果を受け取る
 		if action == Some(CLOSE) {
-			// 印刷確認後は終了要求を記録してタイマーで完了を監視する。
+			// 印刷確認後は終了要求を記録してタイマーで完了を監視する
 			if self.phase == Phase::Printing {
 				self.closing = true;
 				return Ok(true);
 			}
 			return Ok(false);
 		}
-		// 空画面と印刷中は表示条件を固定する。
+		// 空画面と印刷中は表示条件を固定する
 		if let Some(size) = self.source
 			&& self.phase != Phase::Printing
 			&& !self.print_requested
 		{
 			let before = self.view;
-			// キーとボタンに同じ表示変更を行う。
+			// キーとボタンに同じ表示変更を行う
 			match action {
 				Some(LEFT | RIGHT) => self.view.rotate(action == Some(RIGHT)),
 				Some(SMALLER | LARGER) => {
@@ -861,13 +861,13 @@ impl Viewer {
 					self.print_if_ready()?;
 				}
 				_ => {
-					// 標準の操作や描画だけを OS に渡す。
+					// 標準の操作や描画だけを OS に渡す
 					if !self.mouse.update(msg, &self.controls, size, &mut self.view) {
 						dispatch(self.owner, msg);
 					}
 				}
 			};
-			// 連続入力中は一件の完成を待ち、未送信の変更をまとめる。
+			// 連続入力中は一件の完成を待ち、未送信の変更をまとめる
 			if self.view != before && self.phase == Phase::Idle {
 				self.draw()?;
 			}
@@ -879,10 +879,10 @@ impl Viewer {
 }
 
 //------------------------------------------------------------------------------
-/** このダイアログと子向けの未処理通知を標準のキーボード操作と描画処理へ渡します。 */
+/** このダイアログと子向けの未処理通知を標準のキーボード操作と描画処理へ渡します */
 //------------------------------------------------------------------------------
 fn dispatch(owner: HWND, msg: &wm::MSG) {
-	// SAFETY: 同じ UI スレッドが取得した通知を、所有する有効なダイアログへ同期配送する。
+	// SAFETY: 同じ UI スレッドが取得した通知を、所有する有効なダイアログへ同期配送する
 	unsafe {
 		// 標準ナビゲーションで使わない入力を通常配送する
 		if wm::IsDialogMessageW(owner, msg) == 0 {

@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: paint.rs
- * - 概要: 書庫の仮想一覧にツリーの枝、開閉ボタン、アイコンと項目名を描きます。
- * - バージョン: 01.01.00
+ * - 概要: 書庫の仮想一覧にツリーの枝、開閉ボタン、アイコンと項目名を描きます
+ * - バージョン: 01.01.01
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -27,38 +27,38 @@ use windows_sys::Win32::{
 
 use super::super::{theme, wide};
 
-/// 同じ描画通知から取得した一行の表示情報です。
+/// 同じ描画通知から取得した一行の表示情報です
 struct Row {
-	/// 画面に表示する末尾名です。
+	/// 画面に表示する末尾名です
 	name: String,
-	/// ファイルの展開後のバイト数。フォルダでは表示しません。
+	/// ファイルの展開後のバイト数。フォルダでは表示しません
 	size: Option<u64>,
-	/// 同期描画中だけ借用する小画像リストと、項目の画像番号です。
+	/// 同期描画中だけ借用する小画像リストと、項目の画像番号です
 	icon: (cc::HIMAGELIST, i32),
-	/// ルートを 0 とする深さです。
+	/// ルートを 0 とする深さです
 	depth: usize,
-	/// 子を持つフォルダだけの開閉状態です。
+	/// 子を持つフォルダだけの開閉状態です
 	expanded: Option<bool>,
-	/// 同じ親の下で後続項目を持つかを示します。
+	/// 同じ親の下で後続項目を持つかを示します
 	next_sibling: bool,
-	/// 兄弟の表示が後続する祖先の深さです。
+	/// 兄弟の表示が後続する祖先の深さです
 	branches: Vec<usize>,
 }
 
-/// 一覧から同期取得した小画像と、開閉ボタンに共通する物理ピクセル寸法です。
+/// 一覧から同期取得した小画像と、開閉ボタンに共通する物理ピクセル寸法です
 struct Layout {
-	/// 設定された小画像の幅です。
+	/// 設定された小画像の幅です
 	icon_width: i32,
-	/// 設定された小画像の高さです。
+	/// 設定された小画像の高さです
 	icon_height: i32,
 }
 
 impl Layout {
 	//------------------------------------------------------------------------------
-	/** UI スレッドで一覧の小画像サイズを照会し、未設定時は標準小画像の寸法を使います。 */
+	/** UI スレッドで一覧の小画像サイズを照会し、未設定時は標準小画像の寸法を使います */
 	//------------------------------------------------------------------------------
 	fn new(list: HWND) -> Self {
-		// SAFETY: 同一 UI スレッドの一覧から数値を取り、画像の寸法をローカル変数へ書き出す。
+		// SAFETY: 同一 UI スレッドの一覧から数値を取り、画像の寸法をローカル変数へ書き出す
 		unsafe {
 			let images = wm::SendMessageW(list, cc::LVM_GETIMAGELIST, cc::LVSIL_SMALL as usize, 0)
 				as cc::HIMAGELIST;
@@ -76,14 +76,14 @@ impl Layout {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 小画像幅に合わせた余白をピクセルで返します。 */
+	/** 小画像幅に合わせた余白をピクセルで返します */
 	//------------------------------------------------------------------------------
 	fn gap(&self) -> i32 {
 		(self.icon_width / 4).max(3)
 	}
 
 	//------------------------------------------------------------------------------
-	/** 第 0 列の `cell` と階層 `depth` から未クリップの開閉ボタン矩形を求めます。 */
+	/** 第 0 列の `cell` と階層 `depth` から未クリップの開閉ボタン矩形を求めます */
 	//------------------------------------------------------------------------------
 	fn toggle(&self, cell: RECT, depth: usize) -> RECT {
 		let step = self.icon_width + self.gap();
@@ -101,14 +101,14 @@ impl Layout {
 }
 
 //------------------------------------------------------------------------------
-/** 横スクロールや列幅変更を反映した二列の横座標と、表示行の縦座標を取得します。 */
+/** 横スクロールや列幅変更を反映した二列の横座標と、表示行の縦座標を取得します */
 //------------------------------------------------------------------------------
 fn cells(list: HWND, row: usize) -> Option<[RECT; 2]> {
 	let mut bounds = RECT {
 		left: cc::LVIR_BOUNDS as i32,
 		..Default::default()
 	};
-	// SAFETY: UI スレッドの一覧と見出しへ、同期呼び出し中だけ有効な矩形を出力先として渡す。
+	// SAFETY: UI スレッドの一覧と見出しへ、同期呼び出し中だけ有効な矩形を出力先として渡す
 	unsafe {
 		// 行が消えていれば描画対象にしない
 		if wm::SendMessageW(list, cc::LVM_GETITEMRECT, row, &raw mut bounds as isize) == 0 {
@@ -144,13 +144,13 @@ fn cells(list: HWND, row: usize) -> Option<[RECT; 2]> {
 /**
  * 指定した一覧行と深さの開閉ボタンについて、描画と同じクライアント座標を返します。
  * 第 0 列と一覧クライアント領域でクリップし、画面外または照会失敗時は None を返します。
- * 呼び出し元が、指定行に開閉できる子があることを確認してから使用します。
+ * 呼び出し元が、指定行に開閉できる子があることを確認してから使用します
  */
 //------------------------------------------------------------------------------
 pub(super) fn toggle_rect(list: HWND, row: usize, depth: usize) -> Option<RECT> {
 	let [cell, _] = cells(list, row)?;
 	let mut client = RECT::default();
-	// SAFETY: 同一 UI スレッドの一覧へ有効なクライアント矩形の出力先を渡す。
+	// SAFETY: 同一 UI スレッドの一覧へ有効なクライアント矩形の出力先を渡す
 	if unsafe { wm::GetClientRect(list, &mut client) } == 0 {
 		return None;
 	}
@@ -165,7 +165,7 @@ pub(super) fn toggle_rect(list: HWND, row: usize, depth: usize) -> Option<RECT> 
 }
 
 //------------------------------------------------------------------------------
-/** 画面に必要な表示情報と取得済みの行画像を取得し、Win32 呼び出しより前に借用を終えます。 */
+/** 画面に必要な表示情報と取得済みの行画像を取得し、Win32 呼び出しより前に借用を終えます */
 //------------------------------------------------------------------------------
 fn row_visual(index: usize) -> Option<Row> {
 	super::ROWS.with_borrow(|tree| {
@@ -200,7 +200,7 @@ fn row_visual(index: usize) -> Option<Row> {
 }
 
 //------------------------------------------------------------------------------
-/** 選択とフォーカスに対応する背景、文字、枝の COLORREF を共通テーマから選びます。 */
+/** 選択とフォーカスに対応する背景、文字、枝の COLORREF を共通テーマから選びます */
 //------------------------------------------------------------------------------
 fn colors(selected: bool, focused: bool) -> (u32, u32, u32) {
 	// 暗色時は選択とフォーカスに合う背景色を選ぶ
@@ -229,7 +229,7 @@ fn colors(selected: bool, focused: bool) -> (u32, u32, u32) {
 			gdi::COLOR_GRAYTEXT,
 		),
 	};
-	// SAFETY: 通常色で OS の現在の選択色と文字色だけを照会する。
+	// SAFETY: 通常色で OS の現在の選択色と文字色だけを照会する
 	unsafe {
 		(
 			gdi::GetSysColor(background),
@@ -240,12 +240,12 @@ fn colors(selected: bool, focused: bool) -> (u32, u32, u32) {
 }
 
 //------------------------------------------------------------------------------
-/** 借用中の DC へ枝やボタンの矩形を塗ります。面積がなければ何も描きません。 */
+/** 借用中の DC へ枝やボタンの矩形を塗ります。面積がなければ何も描きません */
 //------------------------------------------------------------------------------
 fn fill(dc: gdi::HDC, rect: RECT, color: u32) {
 	// 空の領域に対する描画を省く
 	if rect.left < rect.right && rect.top < rect.bottom {
-		// SAFETY: 現在の描画通知の DC でシステム所有ブラシを借用し、その色を復元する。
+		// SAFETY: 現在の描画通知の DC でシステム所有ブラシを借用し、その色を復元する
 		unsafe {
 			let old = gdi::SetDCBrushColor(dc, color);
 			gdi::FillRect(dc, &rect, gdi::GetStockObject(gdi::DC_BRUSH));
@@ -255,7 +255,7 @@ fn fill(dc: gdi::HDC, rect: RECT, color: u32) {
 }
 
 //------------------------------------------------------------------------------
-/** 列幅からはみ出す名前とサイズに省略記号を入れ、既定フォントで一行描きます。 */
+/** 列幅からはみ出す名前とサイズに省略記号を入れ、既定フォントで一行描きます */
 //------------------------------------------------------------------------------
 fn text(dc: gdi::HDC, mut rect: RECT, text: &str, align: u32) {
 	// 幅のないセルに文字を描かない
@@ -263,7 +263,7 @@ fn text(dc: gdi::HDC, mut rect: RECT, text: &str, align: u32) {
 		return;
 	}
 	let text = wide(text);
-	// SAFETY: 同期描画中だけ借用する DC に終端付き UTF-16 と有効な矩形を渡す。
+	// SAFETY: 同期描画中だけ借用する DC に終端付き UTF-16 と有効な矩形を渡す
 	unsafe {
 		gdi::DrawTextW(
 			dc,
@@ -276,16 +276,16 @@ fn text(dc: gdi::HDC, mut rect: RECT, text: &str, align: u32) {
 }
 
 //------------------------------------------------------------------------------
-/** 第 0 列の範囲内に枝、開閉記号、アイコンと末尾名を描き、DC のクリップを元に戻します。 */
+/** 第 0 列の範囲内に枝、開閉記号、アイコンと末尾名を描き、DC のクリップを元に戻します */
 //------------------------------------------------------------------------------
 fn name_cell(dc: gdi::HDC, cell: RECT, row: &Row, layout: &Layout, background: u32, branch: u32) {
-	// SAFETY: 同期描画中の DC のクリップを一時的に狭め、関数の末尾で復元する。
+	// SAFETY: 同期描画中の DC のクリップを一時的に狭め、関数の末尾で復元する
 	let saved = unsafe { gdi::SaveDC(dc) };
 	// 描画状態を復元できない場合は装飾を省く
 	if saved == 0 {
 		return;
 	}
-	// SAFETY: 列を超える枝、ボタンと画像に対して、有効な描画先のクリップだけを変更する。
+	// SAFETY: 列を超える枝、ボタンと画像に対して、有効な描画先のクリップだけを変更する
 	unsafe { gdi::IntersectClipRect(dc, cell.left, cell.top, cell.right, cell.bottom) };
 	let toggle = layout.toggle(cell, row.depth);
 	let mid_y = cell.top + (cell.bottom - cell.top) / 2;
@@ -377,7 +377,7 @@ fn name_cell(dc: gdi::HDC, cell: RECT, row: &Row, layout: &Layout, background: u
 	let (images, icon) = row.icon;
 	// 可視範囲に重なる画像だけを描画する
 	if images != 0 && icon_x < cell.right && icon_x + layout.icon_width > cell.left {
-		// SAFETY: 画像リストの所有者は描画中も生存し、描画通知の DC に一つの画像だけを描く。
+		// SAFETY: 画像リストの所有者は描画中も生存し、描画通知の DC に一つの画像だけを描く
 		unsafe {
 			cc::ImageList_Draw(
 				images,
@@ -399,14 +399,14 @@ fn name_cell(dc: gdi::HDC, cell: RECT, row: &Row, layout: &Layout, background: u
 		&row.name,
 		gdi::DT_LEFT,
 	);
-	// SAFETY: この関数内で保存した状態だけを復元する。
+	// SAFETY: この関数内で保存した状態だけを復元する
 	unsafe { gdi::RestoreDC(dc, saved) };
 }
 
 //------------------------------------------------------------------------------
 /**
  * 書庫一覧の同期 NM_CUSTOMDRAW 通知を処理します。親から通知中の draw を借りる間だけ描画します。
- * 行の取得や DC の保存に失敗した場合は標準描画に任せ、描画できた行は既定の内容を抑止します。
+ * 行の取得や DC の保存に失敗した場合は標準描画に任せ、描画できた行は既定の内容を抑止します
  */
 //------------------------------------------------------------------------------
 pub(super) fn draw(draw: &cc::NMLVCUSTOMDRAW) -> isize {
@@ -430,7 +430,7 @@ pub(super) fn draw(draw: &cc::NMLVCUSTOMDRAW) -> isize {
 	};
 	let layout = Layout::new(list);
 	let dc = info.hdc;
-	// SAFETY: 一覧の状態照会に値だけを渡し、描画通知が所有する DC の設定を保存する。
+	// SAFETY: 一覧の状態照会に値だけを渡し、描画通知が所有する DC の設定を保存する
 	let (state, focused, saved) = unsafe {
 		(
 			wm::SendMessageW(
@@ -454,7 +454,7 @@ pub(super) fn draw(draw: &cc::NMLVCUSTOMDRAW) -> isize {
 		..name
 	};
 	fill(dc, row_rect, background);
-	// SAFETY: 同じ一覧が所有するフォントを選択し、保存済み DC の設定を変更する。
+	// SAFETY: 同じ一覧が所有するフォントを選択し、保存済み DC の設定を変更する
 	unsafe {
 		let font = wm::SendMessageW(list, wm::WM_GETFONT, 0, 0);
 		// 一覧の指定フォントで列の文字寸法をそろえる
@@ -479,7 +479,7 @@ pub(super) fn draw(draw: &cc::NMLVCUSTOMDRAW) -> isize {
 			gdi::DT_RIGHT,
 		);
 	}
-	// SAFETY: 表示中の行の枠だけを描き、保存した DC の設定を必ず戻す。
+	// SAFETY: 表示中の行の枠だけを描き、保存した DC の設定を必ず戻す
 	unsafe {
 		// 入力先の一覧の現在行だけに操作枠を示す
 		if focused && state & cc::LVIS_FOCUSED != 0 {

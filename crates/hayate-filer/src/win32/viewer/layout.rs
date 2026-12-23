@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: layout.rs
- * - 概要: 画像ビューアーの表示枠と操作部を配置します。
- * - バージョン: 01.00.01
+ * - 概要: 画像ビューアーの表示枠と操作部を配置します
+ * - バージョン: 01.00.02
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -27,7 +27,7 @@ use windows_sys::Win32::{
 };
 
 //------------------------------------------------------------------------------
-/** 枠とタイトルを含めた外寸を計算します。UI スレッドで生存中のビューアーに使用します。 */
+/** 枠とタイトルを含めた外寸を計算します。UI スレッドで生存中のビューアーに使用します */
 //------------------------------------------------------------------------------
 fn outer(owner: HWND, width: i32, height: i32) -> io::Result<(i32, i32)> {
 	let mut rect = RECT {
@@ -35,7 +35,7 @@ fn outer(owner: HWND, width: i32, height: i32) -> io::Result<(i32, i32)> {
 		bottom: height,
 		..Default::default()
 	};
-	// SAFETY: 同じスレッドのウィンドウからスタイルを取得し、書込先は同期呼び出し中有効。
+	// SAFETY: 同じスレッドのウィンドウからスタイルを取得し、書込先は同期呼び出し中有効
 	unsafe {
 		check(wm::AdjustWindowRectEx(
 			&mut rect,
@@ -48,11 +48,11 @@ fn outer(owner: HWND, width: i32, height: i32) -> io::Result<(i32, i32)> {
 }
 
 //------------------------------------------------------------------------------
-/** 未表示の画面に可変枠を付け、既存の本文寸法を保ちます。失敗時の破棄は呼び出し元が行います。 */
+/** 未表示の画面に可変枠を付け、既存の本文寸法を保ちます。失敗時の破棄は呼び出し元が行います */
 //------------------------------------------------------------------------------
 pub(super) fn install(owner: HWND, unit: i32) -> io::Result<()> {
 	let mut rect = RECT::default();
-	// SAFETY: UI が所有する画面の表示前に一度だけ変更し、コールバックには数値だけを渡す。
+	// SAFETY: UI が所有する画面の表示前に一度だけ変更し、コールバックには数値だけを渡す
 	unsafe {
 		check(wm::GetClientRect(owner, &mut rect))?;
 		let style = wm::GetWindowLongW(owner, wm::GWL_STYLE) as u32
@@ -81,13 +81,13 @@ pub(super) fn install(owner: HWND, unit: i32) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** 現在の本文に合わせて上下の操作領域と画像枠を配置し、失敗時は次のサイズ通知で再試行します。 */
+/** 現在の本文に合わせて上下の操作領域と画像枠を配置し、失敗時は次のサイズ通知で再試行します */
 //------------------------------------------------------------------------------
 fn arrange(owner: HWND, unit: i32) -> io::Result<()> {
 	let mut rect = RECT::default();
-	// SAFETY: 子の作成後にのみ呼び出し、各 ID のハンドルは同じ UI スレッドが管理する。
+	// SAFETY: 子の作成後にのみ呼び出し、各 ID のハンドルは同じ UI スレッドが管理する
 	check(unsafe { wm::GetClientRect(owner, &mut rect) })?;
-	// SAFETY: 同期配置中にだけ親の所有する各子を参照する。
+	// SAFETY: 同期配置中にだけ親の所有する各子を参照する
 	let child = |id: usize| unsafe { wm::GetDlgItem(owner, id as i32) };
 	let px = |n| n * unit / 12;
 	let width = rect.right - px(20);
@@ -111,11 +111,11 @@ fn arrange(owner: HWND, unit: i32) -> io::Result<()> {
 
 //------------------------------------------------------------------------------
 /**
- * 枠のドラッグ中に子を追従させます。画像の描画要求は通常のサイズ通知先でまとめます。
+ * 枠のドラッグ中に子を追従させます。画像の描画要求は通常のサイズ通知先でまとめます
  *
  * # Safety
  *
- * 作成元スレッドで OS が通知し、WM_GETMINMAXINFO の param は同期中のみ書き込み可能です。
+ * 作成元スレッドで OS が通知し、WM_GETMINMAXINFO の param は同期中のみ書き込み可能です
  */
 //------------------------------------------------------------------------------
 unsafe extern "system" fn resize(
@@ -131,7 +131,7 @@ unsafe extern "system" fn resize(
 		wm::WM_GETMINMAXINFO if param != 0 => {
 			// 枠を含む最小寸法が得られた場合だけ制限を更新する
 			if let Ok((x, y)) = outer(owner, 584 * unit / 12, 240 * unit / 12) {
-				// SAFETY: OS がこのメッセージ用に貸し出した有効な構造体の追跡下限だけを更新する。
+				// SAFETY: OS がこのメッセージ用に貸し出した有効な構造体の追跡下限だけを更新する
 				let min = unsafe { &mut (*(param as *mut wm::MINMAXINFO)).ptMinTrackSize };
 				min.x = x;
 				min.y = y;
@@ -142,13 +142,13 @@ unsafe extern "system" fn resize(
 			let _ = arrange(owner, unit);
 		}
 		wm::WM_NCDESTROY => {
-			// SAFETY: 登録した同じ画面と識別子で一度だけ解除する。
+			// SAFETY: 登録した同じ画面と識別子で一度だけ解除する
 			unsafe {
 				Shell::RemoveWindowSubclass(owner, Some(resize), id);
 			}
 		}
 		_ => {}
 	}
-	// SAFETY: 通知引数を変更せず次の手続きへ渡す。
+	// SAFETY: 通知引数を変更せず次の手続きへ渡す
 	unsafe { Shell::DefSubclassProc(owner, msg, word, param) }
 }

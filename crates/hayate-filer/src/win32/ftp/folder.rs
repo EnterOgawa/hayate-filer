@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: folder.rs
- * - 概要: 転送画面のフォルダ名入力とリモート容量の表示を行います。
- * - バージョン: 01.00.00
+ * - 概要: 転送画面のフォルダ名入力とリモート容量の表示を行います
+ * - バージョン: 01.00.01
  * - 作成日: 2026/12/20
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -24,18 +24,18 @@ use super::{Action, LOCAL, Labels, REMOTE, ROWS, STATUS, Screen, client::Space, 
 use windows_sys::core::w;
 
 //------------------------------------------------------------------------------
-/** バイト数を見出し用に二進単位で短く表します。 */
+/** バイト数を見出し用に二進単位で短く表します */
 //------------------------------------------------------------------------------
 fn amount(bytes: u64) -> String {
 	let mut value = bytes as f64;
-	// 小さな容量は単位の切替による丸めを避ける。
+	// 小さな容量は単位の切替による丸めを避ける
 	if bytes < 1024 {
 		return format!("{bytes} B");
 	}
-	// 桁数に応じた単位で表示し、最大単位で打ち切る。
+	// 桁数に応じた単位で表示し、最大単位で打ち切る
 	for unit in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
 		value /= 1024.;
-		// これ以上単位を大きくすると 1 未満になる時点で確定する。
+		// これ以上単位を大きくすると 1 未満になる時点で確定する
 		if value < 1024. {
 			return format!("{value:.2} {unit}");
 		}
@@ -44,7 +44,7 @@ fn amount(bytes: u64) -> String {
 }
 
 //------------------------------------------------------------------------------
-/** 一覧取得時の容量を言語 t の見出しに加えます。未取得時は以前の数値を残しません。 */
+/** 一覧取得時の容量を言語 t の見出しに加えます。未取得時は以前の数値を残しません */
 //------------------------------------------------------------------------------
 pub(super) fn heading(t: &Labels, space: Option<Space>) -> String {
 	let (kind, used, total) = match space {
@@ -61,12 +61,12 @@ pub(super) fn heading(t: &Labels, space: Option<Space>) -> String {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで転送一覧 id の新規名を問い合わせます。不正な名前は再入力、取消時や初期化失敗時には作成しません。 */
+/** UI スレッドで転送一覧 id の新規名を問い合わせます。不正な名前は再入力、取消時や初期化失敗時には作成しません */
 //------------------------------------------------------------------------------
 fn prompt(ui: &Screen, id: usize) -> io::Result<Option<String>> {
 	let d = ui.ftp.as_ref().ok_or(io::ErrorKind::NotConnected)?;
 	let t = d.t;
-	// どちらの一覧が対象かをタイトルに明示する。
+	// どちらの一覧が対象かをタイトルに明示する
 	let side = if id == LOCAL {
 		t.ftp_local
 	} else {
@@ -92,19 +92,19 @@ fn prompt(ui: &Screen, id: usize) -> io::Result<Option<String>> {
 			(318, 95, 90, 23),
 		)?;
 		modal.show(field);
-		// 入力が長すぎても途中までを別名として採用しない。
+		// 入力が長すぎても途中までを別名として採用しない
 		while modal.next_action(cancel, Some(field), &[])? == 1 {
 			let mut buf = [0u16; 257];
-			// SAFETY: 同一 UI スレッドの入力欄に終端を含むバッファを同期的に貸す。
+			// SAFETY: 同一 UI スレッドの入力欄に終端を含むバッファを同期的に貸す
 			let n = unsafe { wm::GetWindowTextW(field, buf.as_mut_ptr(), buf.len() as i32) };
-			// FTP のパスや複数階層を受け取らず、両一覧で安全に扱える単一名に限る。
+			// FTP のパスや複数階層を受け取らず、両一覧で安全に扱える単一名に限る
 			if let Ok(name) = String::from_utf16(&buf[..n as usize])
 				&& name == name.trim()
 				&& rename::valid_name(name.as_ref())
 			{
 				return Ok(Some(name));
 			}
-			// SAFETY: このダイアログが保持する案内欄に同期で複写する。
+			// SAFETY: このダイアログが保持する案内欄に同期で複写する
 			unsafe {
 				wm::SetWindowTextW(hint, wide(t.ftp_invalid_folder).as_ptr());
 			}
@@ -114,14 +114,14 @@ fn prompt(ui: &Screen, id: usize) -> io::Result<Option<String>> {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで一覧 id の現在地を固定してワーカーに作成を依頼します。切断・処理中・競合時は開始しません。 */
+/** UI スレッドで一覧 id の現在地を固定してワーカーに作成を依頼します。切断・処理中・競合時は開始しません */
 //------------------------------------------------------------------------------
 pub(super) fn create(ui: &mut Screen, id: usize) {
-	// 操作待ちの転送画面の一覧に限定する。
+	// 操作待ちの転送画面の一覧に限定する
 	let Some(d) = ui.ftp.as_ref() else {
 		return;
 	};
-	// 転送中はパスを固定し、未接続時はローカルだけを許可する。
+	// 転送中はパスを固定し、未接続時はローカルだけを許可する
 	if d.busy
 		|| d.closing
 		|| d.manager.active
@@ -138,7 +138,7 @@ pub(super) fn create(ui: &mut Screen, id: usize) {
 			return;
 		}
 	};
-	// 一覧にある同名項目には要求を送らず、確認後に生じた競合は作成先にも判定させる。
+	// 一覧にある同名項目には要求を送らず、確認後に生じた競合は作成先にも判定させる
 	if ROWS.with_borrow(|rows| {
 		rows[id - LOCAL]
 			.as_ref()
@@ -147,7 +147,7 @@ pub(super) fn create(ui: &mut Screen, id: usize) {
 		d.set(STATUS, d.t.ftp_conflict);
 		return;
 	}
-	// 入力中は親の操作が無効であり、同じセッションの現在地に対して一件だけ投入する。
+	// 入力中は親の操作が無効であり、同じセッションの現在地に対して一件だけ投入する
 	if let Some(d) = ui.ftp.as_mut() {
 		d.start(match id {
 			LOCAL => Action::CreateLocal(name),

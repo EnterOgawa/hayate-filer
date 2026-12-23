@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: menu.rs
- * - 概要: 編集メニューと下部キーの操作番号を共有します。
- * - バージョン: 01.04.01
+ * - 概要: 編集メニューと下部キーの操作番号を共有します
+ * - バージョン: 01.04.02
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -27,11 +27,11 @@ use crate::language::Labels;
 use std::io;
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging as wm};
 
-/// F1 から F10 までの操作番号です。
+/// F1 から F10 までの操作番号です
 pub(super) const KEYS: [usize; 10] = [36, 4, 38, 39, 9, 28, 11, 10, 14, 37];
 
 //------------------------------------------------------------------------------
-/** 言語に合わせたキーの説明を返します。 */
+/** 言語に合わせたキーの説明を返します */
 //------------------------------------------------------------------------------
 pub(super) fn label(t: &Labels, id: usize) -> &str {
 	match id {
@@ -49,14 +49,14 @@ pub(super) fn label(t: &Labels, id: usize) -> &str {
 	}
 }
 
-/// 親へ移譲するまでメニューを所有します。
+/// 親へ移譲するまでメニューを所有します
 struct Menu(wm::HMENU);
 impl Drop for Menu {
 	//------------------------------------------------------------------------------
-	/** 途中失敗した未登録メニューとその子を破棄します。 */
+	/** 途中失敗した未登録メニューとその子を破棄します */
 	//------------------------------------------------------------------------------
 	fn drop(&mut self) {
-		// SAFETY: 親への登録後は所有権を移している。
+		// SAFETY: 親への登録後は所有権を移している
 		unsafe {
 			wm::DestroyMenu(self.0);
 		}
@@ -64,12 +64,12 @@ impl Drop for Menu {
 }
 impl Menu {
 	//------------------------------------------------------------------------------
-	/** UI スレッドで空のメニューを作り、失敗時はハンドルを返しません。 */
+	/** UI スレッドで空のメニューを作り、失敗時はハンドルを返しません */
 	//------------------------------------------------------------------------------
 	fn new(bar: bool) -> io::Result<Self> {
-		// SAFETY: 引数なしで新規所有ハンドルを取得する。
+		// SAFETY: 引数なしで新規所有ハンドルを取得する
 		let h = unsafe {
-			// ウィンドウに接続する最上位のメニューとその配下を作り分ける。
+			// ウィンドウに接続する最上位のメニューとその配下を作り分ける
 			if bar {
 				wm::CreateMenu()
 			} else {
@@ -80,10 +80,10 @@ impl Menu {
 		Ok(Self(h))
 	}
 	//------------------------------------------------------------------------------
-	/** 作成済みの子を移譲します。追加失敗時は子を破棄します。 */
+	/** 作成済みの子を移譲します。追加失敗時は子を破棄します */
 	//------------------------------------------------------------------------------
 	fn add(&self, name: &str, child: Self) -> io::Result<()> {
-		// SAFETY: 登録まで双方の所有権と表題を保持する。
+		// SAFETY: 登録まで双方の所有権と表題を保持する
 		frame::check(unsafe {
 			wm::AppendMenuW(self.0, wm::MF_POPUP, child.0 as usize, wide(name).as_ptr())
 		})?;
@@ -91,22 +91,22 @@ impl Menu {
 		Ok(())
 	}
 	//------------------------------------------------------------------------------
-	/** 項目とキー表記を登録し、失敗は呼出側に返します。 */
+	/** 項目とキー表記を登録し、失敗は呼出側に返します */
 	//------------------------------------------------------------------------------
 	fn item(&self, id: usize, name: &str, key: &str) -> io::Result<()> {
-		// キー割り当てのない項目は区切り用のタブを付けない。
+		// キー割り当てのない項目は区切り用のタブを付けない
 		let caption = if key.is_empty() {
 			name.to_string()
 		} else {
 			format!("{name}\t{key}")
 		};
-		// SAFETY: 同期登録が終わるまで文字列を保持する。
+		// SAFETY: 同期登録が終わるまで文字列を保持する
 		frame::check(unsafe { wm::AppendMenuW(self.0, 0, id, wide(&caption).as_ptr()) })
 	}
 }
 
 //------------------------------------------------------------------------------
-/** 単独・比較に応じて編集画面にメニューを取り付けます。失敗時は未登録分を回収します。 */
+/** 単独・比較に応じて編集画面にメニューを取り付けます。失敗時は未登録分を回収します */
 //------------------------------------------------------------------------------
 pub(super) fn install(h: HWND, t: &Labels, pair: bool) -> io::Result<()> {
 	let bar = Menu::new(true)?;
@@ -116,7 +116,7 @@ pub(super) fn install(h: HWND, t: &Labels, pair: bool) -> io::Result<()> {
 	let view = Menu::new(false)?;
 	let settings = Menu::new(false)?;
 	search.item(BASE + 30, t.ed_search, "Ctrl+F")?;
-	// F1 から F10 の操作を共通の割り当て順に各メニューへ振り分ける。
+	// F1 から F10 の操作を共通の割り当て順に各メニューへ振り分ける
 	for (i, id) in KEYS.into_iter().enumerate() {
 		let parent = match id {
 			28 => &edit,
@@ -133,13 +133,13 @@ pub(super) fn install(h: HWND, t: &Labels, pair: bool) -> io::Result<()> {
 	file.item(BASE + 7, t.hex_save, "Ctrl+S")?;
 	file.item(BASE + 60, t.ed_reload, "")?;
 	let enc = Menu::new(false)?;
-	// 自動判定を除き、明示して開き直せる文字コードを列挙する。
+	// 自動判定を除き、明示して開き直せる文字コードを列挙する
 	for (i, s) in ENCODINGS.iter().enumerate().skip(1) {
 		enc.item(BASE + 60 + i, s, "")?;
 	}
 	file.add(t.ed_reopen, enc)?;
 	file.item(2, t.search_close, "Alt+F4")?;
-	// 編集操作をキー表記と組にして操作番号の取り違えを防ぐ。
+	// 編集操作をキー表記と組にして操作番号の取り違えを防ぐ
 	for (id, title, key) in [
 		(19, t.hex_undo, "Ctrl+Z"),
 		(20, t.hex_redo, "Ctrl+Y"),
@@ -150,20 +150,20 @@ pub(super) fn install(h: HWND, t: &Labels, pair: bool) -> io::Result<()> {
 	] {
 		edit.item(BASE + id, title, key)?;
 	}
-	// 左右への反映は二つの文書を比較するときだけ選べるようにする。
+	// 左右への反映は二つの文書を比較するときだけ選べるようにする
 	if pair {
 		edit.item(BASE + 24, t.ed_left, "")?;
 		edit.item(BASE + 25, t.ed_right, "")?;
 	}
 	search.item(BASE + 23, t.ed_cancel, "")?;
 	let tabs = Menu::new(false)?;
-	// 指定できるタブ幅の順に並べ、選択処理と操作番号を合わせる。
+	// 指定できるタブ幅の順に並べ、選択処理と操作番号を合わせる
 	for (i, name) in ["2", "4", "8"].into_iter().enumerate() {
 		tabs.item(BASE + 40 + i, name, "")?;
 	}
 	settings.add(t.ed_tab_width, tabs)?;
 	settings.item(BASE + 31, t.ed_typeface, "")?;
-	// 完成した各メニューを表示順に親へ移し、所有者を一本化する。
+	// 完成した各メニューを表示順に親へ移し、所有者を一本化する
 	for (title, child) in [
 		(t.menu_file, file),
 		(t.ed_menu_edit, edit),
@@ -173,7 +173,7 @@ pub(super) fn install(h: HWND, t: &Labels, pair: bool) -> io::Result<()> {
 	] {
 		bar.add(title, child)?;
 	}
-	// SAFETY: 成功時のみ画面へメニューの所有権を移す。
+	// SAFETY: 成功時のみ画面へメニューの所有権を移す
 	frame::check(unsafe { wm::SetMenu(h, bar.0) })?;
 	std::mem::forget(bar);
 	tab(h, 41);
@@ -182,10 +182,10 @@ pub(super) fn install(h: HWND, t: &Labels, pair: bool) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
-/** 有効な画面のタブ幅を排他的に表示します。 */
+/** 有効な画面のタブ幅を排他的に表示します */
 //------------------------------------------------------------------------------
 pub(super) fn tab(h: HWND, id: usize) {
-	// SAFETY: 同じメニュー内の連続した操作番号を指定する。
+	// SAFETY: 同じメニュー内の連続した操作番号を指定する
 	unsafe {
 		wm::CheckMenuRadioItem(
 			wm::GetMenu(h),
