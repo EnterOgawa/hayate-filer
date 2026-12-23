@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["crates/hayate-filer"]
+
+[workspace.package]
+edition = "2024"
+
+[workspace.lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = "warn"

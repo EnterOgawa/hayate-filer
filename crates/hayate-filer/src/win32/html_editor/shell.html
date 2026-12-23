@@ -1,0 +1,945 @@
+<!doctype html>
+<!--
+	HTML 編集画面とサイト構造、タブごとの変更・保存状態を管理します。
+	Copyright (c) 2026 EnterSystem CO.,LTD.
+	SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<style>
+:root {
+	color-scheme: light;
+	--base: #fff;
+	--panel: #f3f5f8;
+	--text: #1c2633;
+	--muted: #586777;
+	--line: #c8d0da;
+	--select: #d9eaff;
+	--accent: #0865bd;
+	--error: #ba2525;
+	--folder: #b47604;
+	--sidebar: 244px;
+	--folder-height: 37%;
+	--split: 56%;
+}
+:root.dark {
+	color-scheme: dark;
+	--base: #1e2024;
+	--panel: #292c32;
+	--text: #e6e9ef;
+	--muted: #aab2be;
+	--line: #454b54;
+	--select: #26578a;
+	--accent: #8dc6ff;
+	--error: #ff9595;
+	--folder: #f6c252;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+	margin: 0;
+	display: grid;
+	grid-template-rows: auto 1fr auto;
+	height: 100vh;
+	font: 14px "MS UI Gothic", sans-serif;
+	background: var(--panel);
+	color: var(--text);
+	user-select: none;
+	overflow: hidden;
+}
+button, select, input, dialog { color: inherit; background: var(--base); font: inherit }
+button, select, input {
+	border: 1px solid var(--line);
+	border-radius: 3px;
+	padding: 4px 7px;
+	height: 27px;
+	min-width: 0;
+}
+button, summary { cursor: pointer; white-space: nowrap }
+button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	background: transparent;
+	border-color: transparent;
+}
+button:enabled:hover, summary:hover { background: color-mix(in srgb, var(--select), var(--base) 30%) }
+button[aria-pressed=true], button:enabled:active, button.current { background: var(--select); color: var(--text) }
+button:disabled { cursor: default; opacity: .5 }
+:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px }
+svg { width: 16px; height: 16px; flex: none; color: var(--accent) }
+.bar, #modes, #tabs, footer, .tab, .row, .title, summary, .path { display: flex; align-items: center }
+.bar, #tabs { overflow: auto hidden; white-space: nowrap; scrollbar-width: thin; border-bottom: 1px solid var(--line) }
+.bar { padding: 4px 6px; gap: 2px }
+.bar > *, .tab, footer > *, .row, .title { flex: none }
+.bar > i { margin: 0 5px; width: 1px; height: 18px; background: var(--line) }
+#width { margin-left: auto; display: flex; align-items: center; gap: 3px }
+#width button[aria-pressed=true] { border-color: var(--accent) }
+#width button { padding-inline: 5px }
+@media (max-width: 860px) {
+	header.bar { flex-wrap: wrap }
+	#width { margin-left: 4px }
+}
+#width input { width: 76px }
+#modes { background: var(--base); border-radius: 4px; border: 1px solid var(--line) }
+#modes button[aria-pressed=true] { box-shadow: inset 0 -2px var(--accent) }
+#format { background: var(--base); padding-block: 3px; flex-wrap: wrap }
+#format button { padding-inline: 6px }
+#color, #highlight { width: 30px; padding: 1px 2px }
+#block { max-width: 11em }
+#size { width: 60px }
+main, aside, article, #editor, #code { display: grid; min-height: 0; min-width: 0; overflow: hidden }
+main { grid-template-columns: min(var(--sidebar), 44vw) 5px 1fr }
+main.collapsed { grid-template-columns: 0 0 1fr }
+aside { grid-template-rows: auto min(var(--folder-height), 65%) 5px auto 1fr; background: var(--base) }
+article { grid-template-rows: auto auto 1fr }
+.title { gap: 6px; padding: 5px 9px; background: var(--panel); border-bottom: 1px solid var(--line) }
+.title small { color: var(--muted); margin-left: auto; font-size: 13px }
+.title button { height: 18px; width: 22px; padding: 0 }
+.tree { overflow: auto; padding-block: 3px; scrollbar-width: thin; white-space: nowrap }
+.tree details { min-width: max-content }
+.tree details > :is(button,details) { margin-left: 15px }
+.tree button, summary { justify-content: start; min-width: 100%; width: max-content; height: 24px; padding: 0 6px; border-radius: 0; gap: 5px }
+.tree details > button { min-width: calc(100% - 15px) }
+.tree button { padding-left: 21px }
+summary { list-style: none }
+summary::before { content: ""; border: 4px solid transparent; border-left-color: var(--muted); width: 0; margin-left: 4px }
+details[open] > summary::before { transform: rotate(90deg); transform-origin: 2px 4px }
+summary button.path { padding: 0 6px 0 0; min-width: 0; flex-grow: 1 }
+.folder { color: var(--folder) }
+.error, .error svg { color: var(--error) }
+small { font-size: 13px; color: var(--muted) }
+.handle { touch-action: none; background: var(--line); cursor: col-resize; border-inline: 2px solid var(--panel) }
+.handle.vertical { cursor: row-resize; border: none; border-block: 2px solid var(--panel) }
+.handle:hover, .handle:focus, .handle.moving { background: var(--accent) }
+body:has(.moving) iframe { pointer-events: none }
+#tabs { min-height: 30px; align-items: stretch }
+.tab { padding: 2px 4px; border-right: 1px solid var(--line); border-top: 2px solid transparent }
+.tab.active { background: var(--base); border-top-color: var(--accent) }
+.tab button { height: 23px; padding: 2px 5px }
+.tab button span { overflow: hidden; max-width: 230px; text-overflow: ellipsis }
+.tab .dirty::before { content: "●"; color: var(--accent); font-size: 10px }
+#editor { grid-row: 3; background: var(--base); grid-template-columns: 100%; grid-template-rows: 100% }
+#editor.split { grid-template-columns: var(--split) 5px 1fr }
+#editor:not(.split) #divider, #editor.source #canvas, #editor:is(.design,.preview) #code { display: none }
+#canvas { background: var(--panel); overflow: clip; min-width: 0; position: relative }
+iframe { position: absolute; top: 0; transform-origin: top left; background: white; color-scheme: light; border: none; display: block; margin: auto; width: 100%; height: 100% }
+#code { position: relative; grid-template-columns: auto 1fr }
+#sourceGuide { position: absolute; inset: 0 auto auto 0; overflow: hidden; pointer-events: none; user-select: none }
+#sourceGuide::before {
+	content: ""; position: absolute; top: var(--row); left: 0; right: 0; height: 21px;
+	background: color-mix(in srgb, var(--accent) 14%, transparent); border-left: 4px solid var(--accent);
+}
+#sourceBand { position: absolute; inset: 0; overflow: hidden }
+#sourceGuide #sourceTrack { position: absolute; top: var(--row); margin: 0; padding: 0; color: transparent }
+#sourcePin { display: inline-block; width: 2px; margin-right: -2px; height: 17px; vertical-align: middle; background: var(--accent) }
+#sourceRange { background: #ffad004d; border-bottom: 2px solid #d57a00 }
+.dark #sourceRange { background: #ffda5540; border-color: #ffd465 }
+#numbers, textarea, #sourceTrack {
+	margin: 0;
+	font: 15px/21px "MS Gothic", monospace;
+	padding: 8px;
+	white-space: pre;
+	tab-size: 4;
+}
+#numbers { overflow: hidden; background: var(--panel); color: var(--muted); text-align: right; border-right: 1px solid var(--line); padding-bottom: 32px }
+textarea { resize: none; border: 0; background: var(--base); color: var(--text); outline: none; overflow: auto }
+footer { border-top: 1px solid var(--line); height: 25px; gap: 12px; padding-inline: 9px; font-size: 13px }
+#status, #breadcrumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1 }
+#status { user-select: text }
+#breadcrumb { margin-left: auto; color: var(--muted) }
+#empty { margin: auto; color: var(--muted) }
+dialog { border: 1px solid var(--line); padding: 18px; width: min(410px, 95vw); box-shadow: 0 5px 24px #0003 }
+dialog::backdrop { background: #0004 }
+h3 { margin: 0 0 14px; overflow-wrap: anywhere; font-size: 15px }
+dialog label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 10px }
+dialog label:has(input[type=checkbox]) { display: flex; align-items: center; flex-direction: row-reverse; justify-content: start }
+dialog input, dialog select { min-width: 0; max-width: 100% }
+dialog input[type=checkbox] { width: 16px; height: 16px }
+dialog .row { justify-content: end; margin-top: 18px; gap: 8px }
+dialog button { border-color: var(--line); min-width: 64px }
+#accept { background: var(--select); border-color: var(--accent) }
+</style>
+</head>
+<body>
+<header class="bar">
+	<button id="sidebar" data-icon="panel" data-tip="sidebar" aria-pressed="true"></button>
+	<button id="save" data-icon="save" data-label="save" disabled></button>
+	<i></i>
+	<button id="undo" data-icon="undo" data-tip="undo" disabled></button>
+	<button id="redo" data-icon="redo" data-tip="redo" disabled></button>
+	<i></i>
+	<div id="modes">
+		<button data-mode="design" data-icon="design" data-label="design"></button>
+		<button data-mode="source" data-icon="source" data-label="source"></button>
+		<button data-mode="split" data-icon="split" data-label="split"></button>
+		<button data-mode="preview" data-icon="preview" data-label="preview"></button>
+	</div>
+	<div id="width" hidden>
+		<button id="pcView" data-icon="monitor" data-label="pcLabel" data-tip="desktop" aria-pressed="true"></button>
+		<button id="phoneView" data-icon="mobile" data-label="mobileLabel" data-tip="phone" aria-pressed="false"></button>
+		<select id="preset" data-tip="width">
+			<option value="1280" data-label="desktop" selected></option>
+			<option value="0" data-label="fit"></option>
+			<option value="390" data-label="phone"></option>
+			<option value="768" data-label="tablet"></option>
+			<option value="custom" data-label="custom"></option>
+		</select>
+		<input type="number" id="customWidth" min="240" max="7680" value="1024" hidden data-tip="width"><span id="pixelUnit" hidden>px</span>
+	</div>
+</header>
+<main>
+	<aside>
+		<div class="title" data-icon="folder"><span data-label="folder"></span><small id="count"></small></div>
+		<div class="tree" id="files"></div>
+		<div class="handle vertical" id="height" data-tip="resize" role="separator" tabindex="0"></div>
+		<div class="title" data-icon="site"><span data-label="site"></span><small id="statistics"></small><button id="refresh" data-icon="refresh" data-tip="refresh"></button></div>
+		<div class="tree" id="site"></div>
+	</aside>
+	<div class="handle" id="side" data-tip="resize" role="separator" aria-orientation="vertical" tabindex="0"></div>
+	<article>
+		<div id="tabs"></div>
+		<div id="format" class="bar">
+			<select id="block" data-tip="block">
+				<option value="" disabled data-label="block"></option>
+				<option value="p" data-label="paragraph"></option>
+			</select>
+			<button data-command="bold" data-tip="bold"><b>B</b></button>
+			<button data-command="italic" data-tip="italic"><em>I</em></button>
+			<button data-command="underline" data-tip="underline"><u>U</u></button>
+			<button data-command="strike" data-tip="strike"><s>S</s></button>
+			<input id="color" type="color" data-tip="color" value="#1265ad">
+			<input id="highlight" type="color" data-tip="highlight" value="#ffeb71">
+			<button id="applyHighlight" data-label="highlight"></button>
+			<input id="size" type="number" min="1" max="512" value="16" data-tip="size"> px
+			<button id="applySize" data-tip="size" data-label="apply"></button>
+			<i></i>
+			<button data-dialog="link" data-icon="link" data-label="link"></button>
+			<button data-command="unlink" data-label="unlink"></button>
+			<button data-dialog="image" data-icon="image" data-label="image"></button>
+			<button data-dialog="table" data-icon="table" data-label="table"></button>
+			<i></i>
+			<button data-command="addRow" data-label="addRow"></button>
+			<button data-command="deleteRow" data-label="deleteRow"></button>
+			<button data-command="addColumn" data-label="addColumn"></button>
+			<button data-command="deleteColumn" data-label="deleteColumn"></button>
+			<i></i>
+			<button data-command="delete" data-label="delete" data-tip="deleteTip"></button>
+		</div>
+		<div id="editor" class="design" hidden>
+			<div id="canvas"><iframe sandbox="allow-same-origin" data-tip="design"></iframe></div>
+			<div class="handle" id="divider" data-tip="resize" role="separator" aria-orientation="vertical" tabindex="0"></div>
+			<div id="code"><pre id="numbers" aria-hidden="true"></pre><textarea id="source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" data-tip="source"></textarea>
+				<div id="sourceGuide" hidden aria-hidden="true"><div id="sourceBand"><pre id="sourceTrack"><span id="sourceLead"></span><span id="sourcePin"></span><span id="sourceRange"></span></pre></div></div>
+			</div>
+		</div>
+		<p id="empty" data-label="empty"></p>
+	</article>
+</main>
+<footer><span id="status" role="status"></span><span id="breadcrumb"></span><span id="position"></span></footer>
+<dialog aria-labelledby="prompt">
+	<form method="dialog">
+		<h3 id="prompt"></h3>
+		<div id="fields"></div>
+		<div class="row">
+			<button id="accept" type="submit" value="yes"></button>
+			<button id="discard" type="submit" value="discard" data-label="discard"></button>
+			<button type="button" id="cancel" data-label="cancel"></button>
+		</div>
+	</form>
+</dialog>
+<script>/*GRAPH*/</script>
+<script>/*DESIGN*/</script>
+<script>
+"use strict";
+(() => {
+const $ = selector => document.querySelector(selector);
+const all = selector => document.querySelectorAll(selector);
+const host = window.chrome.webview;
+const frame = $("iframe"), editor = $("#editor"), source = $("#source"), numbers = $("#numbers");
+const dialog = $("dialog"), status = $("#status");
+const paths = {
+	monitor: "M1 3h18v11H1z M10 14v3 M6 17h8",
+	mobile: "M6 1h8q1 0 1 1v16q0 1-1 1H6q-1 0-1-1V2q0-1 1-1z M8 16h4",
+	panel: "M2 3h16v14H2z M8 3v14",
+	save: "M3 2h11l3 3v13H3z M6 2v6h7V2 M6 18v-6h8v6",
+	undo: "M8 3L2 9l6 6 M2 9h10q6 0 6 7",
+	redo: "M12 3l6 6-6 6 M18 9H8q-6 0-6 7",
+	design: "M3 17l1-5L14 2l4 4L8 16z M11 5l4 4",
+	source: "M6 5l-5 5 5 5 M14 5l5 5-5 5 M12 3L8 17",
+	split: "M2 3h16v14H2z M10 3v14 M5 7h2 M5 10h2 M5 13h2",
+	preview: "M1 10Q10-3 19 10Q10 23 1 10z M13 10a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
+	folder: "M2 16V4h6l2 2h8v10z M2 8h16",
+	site: "M7 2h6v5H7z M2 13h6v5H2z M12 13h6v5h-6z M10 7v3 M5 13v-3h10v3",
+	refresh: "M16 7a7 7 0 1 0 0 6 M17 2v6h-6",
+	link: "M6 9l-2 2a4 4 0 0 0 5 6l3-3 M14 11l2-2a4 4 0 0 0-5-6L8 6 M7 13l6-6",
+	image: "M2 3h16v14H2z M2 15l5-5 3 3 3-4 5 6 M7 7h1",
+	table: "M2 3h16v14H2z M2 8h16 M2 12h16 M7 8v9 M13 8v9",
+	page: "M4 2h8l4 4v12H4z M11 2v5h5 M7 10h6 M7 14h6",
+	error: "M10 2L1 18h18z M10 8v4 M10 15h.1"
+};
+function icon(name) {
+	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	const path = document.createElementNS(svg.namespaceURI, "path");
+	svg.setAttribute("viewBox", "0 0 20 20");
+	svg.setAttribute("fill", "none");
+	svg.setAttribute("stroke", "currentColor");
+	svg.setAttribute("stroke-width", "1.6");
+	svg.setAttribute("stroke-linejoin", "round");
+	svg.setAttribute("aria-hidden", "true");
+	svg.classList.add(name);
+	path.setAttribute("d", paths[name]);
+	svg.append(path);
+	return svg;
+}
+let labels, design, index, files, active, dirty = false;
+let mode = "design", lastMode = "design", renderTimer, graphTimer, generation = 0;
+const pages = new Map(), loading = new Set();
+const t = name => labels[name.toLowerCase()];
+const isHtml = path => /\.html?$/i.test(path);
+const editable = path => /\.(html?|css|js)$/i.test(path);
+const post = message => host.postMessage(message);
+function element(tag, text, className) {
+	const node = document.createElement(tag);
+	if (text != null) node.textContent = text;
+	if (className) node.className = className;
+	return node;
+}
+function notify(message, error = false) {
+	status.textContent = status.title = message;
+	status.classList.toggle("error", error);
+}
+function initialize(options) {
+	labels = options.labels;
+	index = options.index;
+	document.documentElement.lang = options.language;
+	document.documentElement.classList.toggle("dark", options.dark);
+	for (const node of all("[data-label]")) node.textContent = t(node.dataset.label);
+	for (let level = 1; level <= 6; level++) {
+		$("#block").add(new Option(t("heading") + " " + level, "h" + level));
+	}
+	$("#block").value = "";
+	for (const node of all("[data-icon]")) node.prepend(icon(node.dataset.icon));
+	for (const node of all("[data-tip]")) {
+		node.title = t(node.dataset.tip);
+		node.setAttribute("aria-label", node.title);
+	}
+	$("#save").title = t("save") + " (Ctrl+S)";
+	$("#undo").title += " (Ctrl+Z)";
+	$("#redo").title += " (Ctrl+Y)";
+	design = window.createDesign(frame, {
+		t, open: openPage, error: message => notify(message, true),
+		change: text => edit(text, true), select: selectSource
+	});
+	layout();
+	openPage(index);
+}
+
+// サイト内の相対パスのみをホストへ渡します。ページ由来の名前は常にテキストとして表示します。
+function fileButton(path, name, title, broken = false) {
+	const button = element("button", null, "path");
+	button.append(icon(broken ? "error" : "page"), name);
+	button.title = path;
+	if (title && title !== name) {
+		button.append(element("small", title));
+		button.title += "  " + title;
+	}
+	if (broken) {
+		button.classList.add("error");
+		button.setAttribute("aria-disabled", "true");
+	} else if (editable(path)) {
+		button.dataset.path = path;
+		button.classList.toggle("current", active?.path === path);
+		button.onclick = () => openPage(path);
+	} else {
+		button.disabled = true;
+	}
+	return button;
+}
+function group(name, key, expanded) {
+	const branch = element("details");
+	branch.append(element("summary", name));
+	branch.dataset.key = key;
+	branch.open = expanded;
+	return branch;
+}
+function showFiles() {
+	const root = $("#files");
+	root.replaceChildren();
+	$("#count").textContent = files.length;
+	const folders = new Map([["", root]]);
+	for (const path of files) {
+		const parts = path.split("/");
+		const name = parts.pop();
+		let key = "", parent = root;
+		for (const part of parts) {
+			key += part + "/";
+			if (!folders.has(key)) {
+				const folder = group(part, key, index.startsWith(key));
+				folder.firstChild.prepend(icon("folder"));
+				parent.append(folder);
+				folders.set(key, folder);
+			}
+			parent = folders.get(key);
+		}
+		parent.append(fileButton(path, name));
+	}
+}
+function showGraph({pages: nodes, missing}) {
+	const root = $("#site");
+	const opened = new Map([...root.querySelectorAll("details")].map(node => [node.dataset.key, node.open]));
+	const graph = new Map(nodes.map(node => [node.path, node]));
+	const byName = new Map(files.map(path => [path.toLowerCase(), path]));
+	const canonical = path => byName.get(path.toLowerCase()) ?? path;
+	const visited = new Set(), referenced = new Set(), broken = new Set(missing);
+	const tree = document.createDocumentFragment();
+	const queue = [[index, tree, 0]];
+	// 幅優先で最初の親にだけ枝を作り、循環リンクや相互リンクを展開し続けないようにします。
+	for (let i = 0; i < queue.length; i++) {
+		const [path, parent, depth] = queue[i];
+		if (visited.has(path)) continue;
+		visited.add(path);
+		referenced.add(path);
+		const node = graph.get(path);
+		const button = fileButton(path, path.split("/").pop(), node?.title, broken.has(path));
+		const children = [];
+		for (const asset of node?.assets ?? []) referenced.add(canonical(asset));
+		for (const link of node?.links ?? []) {
+			const target = canonical(link);
+			referenced.add(target);
+			if (!visited.has(target) && isHtml(target)) children.push(target);
+		}
+		if (!children.length) {
+			parent.append(button);
+			continue;
+		}
+		const branch = group("", path, opened.get(path) ?? depth < 2);
+		branch.firstChild.append(button);
+		parent.append(branch);
+		for (const child of children) queue.push([child, branch, depth + 1]);
+	}
+	function appendGroup(name, items, error) {
+		const branch = group(t(name) + " (" + items.length + ")", name, opened.get(name) ?? error);
+		if (error && items.length) branch.firstChild.className = "error";
+		for (const path of items) branch.append(fileButton(path, path, "", error));
+		tree.append(branch);
+	}
+	appendGroup("missing", [...broken], true);
+	appendGroup("unused", files.filter(path => !referenced.has(path)), false);
+	const top = root.scrollTop;
+	root.replaceChildren(tree);
+	root.scrollTop = top;
+	$("#statistics").textContent = nodes.length;
+}
+function scan(delay = 0) {
+	if (!files) return;
+	const current = ++generation;
+	clearTimeout(graphTimer);
+	graphTimer = setTimeout(async () => {
+		$("#statistics").textContent = t("scanning");
+		try {
+			const overrides = new Map([...pages].map(([path, page]) => [path, page.text]));
+			const result = await window.siteGraph(files, index, overrides);
+			if (current === generation) showGraph(result);
+		} catch (error) {
+			if (current !== generation) return;
+			$("#statistics").textContent = "!";
+			notify(String(error), true);
+		}
+	}, delay);
+}
+$("#refresh").onclick = () => {
+	$("#refresh").disabled = true;
+	$("#statistics").textContent = t("scanning");
+	post("refresh\n");
+};
+
+// タブごとに保存済みの本文・処理中の本文・現在の本文を分け、保存中の追加編集を保ちます。
+const changed = page => page.text !== page.saved;
+let requested;
+function openPage(path) {
+	if ((!path || path.endsWith("/")) && files) {
+		const base = path.toLowerCase();
+		path = files.find(f => f.toLowerCase() === base+"index.html") ?? files.find(f => f.toLowerCase() === base+"index.htm") ?? path;
+	}
+	if (!editable(path) || dialog.open || closing) return;
+	path = files?.find(name => name.toLowerCase() === path.toLowerCase()) ?? path;
+	requested = path;
+	if (pages.has(path)) return activate(pages.get(path));
+	if (!loading.has(path)) {
+		loading.add(path);
+		notify(t("loading") + " " + path);
+		post("open\n" + path);
+	}
+}
+function loaded(path, text) {
+	loading.delete(path);
+	// 読み込み待ちに別ページで開いた編集ダイアログの操作対象を変えない。
+	const foreground = !dialog.open && !closing && (path === requested || !active);
+	if (pages.has(path)) {
+		if (foreground) activate(pages.get(path));
+		return;
+	}
+	text = text.replace(/\r\n?/g, "\n");
+	const page = {path, text, saved: text, undo: [], redo: [], start: 0, end: 0, top: 0, left: 0};
+	pages.set(path, page);
+	if (foreground) activate(page);
+	else tabs();
+	if (isHtml(path)) scan(150);
+}
+function tabs() {
+	const strip = $("#tabs");
+	strip.replaceChildren();
+	for (const page of pages.values()) {
+		const tab = element("div", null, "tab");
+		tab.classList.toggle("active", page === active);
+		page.button = element("button");
+		page.button.title = page.path;
+		page.button.append(element("span", page.path.split("/").pop()));
+		page.button.classList.toggle("dirty", changed(page));
+		page.button.onclick = () => openPage(page.path);
+		const close = element("button", "×");
+		close.title = t("close") + " " + page.path;
+		close.onclick = () => closePages(page);
+		tab.append(page.button, close);
+		strip.append(tab);
+	}
+	active?.button.scrollIntoView({block: "nearest", inline: "nearest"});
+	for (const node of all(".path[data-path]")) node.classList.toggle("current", node.dataset.path === active?.path);
+}
+function update() {
+	const modified = [...pages.values()].some(changed);
+	if (modified !== dirty) {
+		dirty = modified;
+		post(dirty ? "dirty" : "clean");
+	}
+	$("#save").disabled = !active || !changed(active) || active.pending != null;
+	$("#undo").disabled = !active?.undo.length;
+	$("#redo").disabled = !active?.redo.length;
+	if (!active) return notify("");
+	active.button.classList.toggle("dirty", changed(active));
+	notify(active.path + (active.pending != null ? "   " + t("saving") : changed(active) ? "   " + t("modified") : ""));
+}
+function activate(page) {
+	if (active) {
+		active.top = source.scrollTop;
+		active.left = source.scrollLeft;
+		active.start = source.selectionStart;
+		active.end = source.selectionEnd;
+	}
+	active = page;
+	$("#breadcrumb").textContent = "";
+	tabs();
+	mode = page && isHtml(page.path) ? lastMode : "source";
+	source.value = page?.text ?? "";
+	source.setSelectionRange(page?.start ?? 0, page?.end ?? 0);
+	layout();
+	lines();
+	source.scrollTop = page?.top ?? 0;
+	source.scrollLeft = page?.left ?? 0;
+	update();
+}
+function save(page) {
+	if (!page || !changed(page) || page.pending != null) return;
+	page.inputType = null;
+	page.pending = page.text;
+	update();
+	post("save\n" + page.path + "\n" + page.pending);
+}
+let closing;
+function lockForClose(value) {
+	$("main").inert = $("header").inert = value;
+	if (!value) closing = null;
+}
+function saved(path) {
+	const page = pages.get(path);
+	if (page?.pending == null) return;
+	page.saved = page.pending;
+	page.pending = null;
+	page.button.classList.toggle("dirty", changed(page));
+	update();
+	if (closing) {
+		if (changed(page)) lockForClose(false);
+		else finishClose();
+	}
+}
+function finishClose() {
+	const {single, queue} = closing;
+	if (queue.length) return save(queue.shift());
+	if (!single) return post("close");
+	lockForClose(false);
+	pages.delete(single.path);
+	if (active === single) activate([...pages.values()].at(-1));
+	else { tabs(); update(); }
+	scan();
+}
+function closePages(single) {
+	if (dialog.open || closing) return;
+	const targets = single ? [single] : [...pages.values()];
+	if (targets.some(page => page.pending != null)) return notify(t("wait"), true);
+	const modified = targets.filter(changed);
+	if (!modified.length) {
+		closing = {single, queue: []};
+		return finishClose();
+	}
+	const title = single ? single.path + "   " + t("confirm") : t("confirmAll") + " (" + modified.length + ")";
+	promptUser(title, [], result => {
+		closing = {single, queue: result === "yes" ? modified : []};
+		lockForClose(true);
+		finishClose();
+	});
+}
+$("#save").onclick = () => save(active);
+function layout() {
+	guide.hidden = true;
+	clearTimeout(renderTimer);
+	$("#canvas").inert = $("#format").inert = false;
+	editor.hidden = !active;
+	$("#empty").hidden = !!active;
+	editor.className = mode;
+	$("#format").hidden = !active || !["design","split"].includes(mode);
+	$("#width").hidden = !active || mode === "source";
+	for (const button of all("[data-mode]")) {
+		button.disabled = !active || (!isHtml(active.path) && button.dataset.mode !== "source");
+		button.setAttribute("aria-pressed", button.dataset.mode === mode);
+	}
+	resizePreview();
+	if (active && mode !== "source") render();
+	else if (active) source.focus();
+	position();
+}
+for (const button of all("[data-mode]")) {
+	button.onclick = () => {
+		if (mode === button.dataset.mode) return;
+		mode = lastMode = button.dataset.mode;
+		layout();
+	};
+}
+// ページのCSSが判定する幅を固定したまま、表示枠に収まる倍率で描画する。
+function fitViewport() {
+	const canvas = $("#canvas");
+	const available = canvas.clientWidth;
+	if (!available || !canvas.clientHeight) return;
+	const preset = $("#preset").value;
+	const width = preset === "custom"
+		? Math.min(7680, Math.max(240, Math.round(Number($("#customWidth").value))))
+		: Number(preset) || available;
+	const scale = Math.min(1, available / width);
+	frame.style.width = width + "px";
+	frame.style.height = Math.floor(canvas.clientHeight / scale) + "px";
+	frame.style.left = Math.max(0, (available - width) / 2) + "px";
+	frame.style.transform = "scale(" + scale + ")";
+}
+function resizePreview() {
+	const preset = $("#preset").value;
+	$("#customWidth").hidden = $("#pixelUnit").hidden = preset !== "custom";
+	$("#pcView").setAttribute("aria-pressed", preset === "1280");
+	$("#phoneView").setAttribute("aria-pressed", preset === "390");
+	fitViewport();
+}
+for (const [id, width] of [["#pcView", "1280"], ["#phoneView", "390"]]) {
+	$(id).onclick = () => {
+		$("#preset").value = width;
+		resizePreview();
+	};
+}
+$("#preset").onchange = resizePreview;
+$("#customWidth").onchange = event => {
+	event.target.value = Math.min(7680, Math.max(240, Math.round(Number(event.target.value))));
+	resizePreview();
+};
+new ResizeObserver(fitViewport).observe($("#canvas"));
+function render() {
+	$("#block").value = "";
+	clearTimeout(renderTimer);
+	$("#canvas").inert = $("#format").inert = false;
+	if (!active || mode === "source") return;
+	const path = active.path.split("/").slice(0, -1).map(encodeURIComponent);
+	const base = "https://site.hayate.invalid/" + (path.length ? path.join("/") + "/" : "");
+	design.render(active.text, base, mode === "preview");
+	if (mode === "split" && document.activeElement === source) design.reveal(source.selectionStart, source.selectionEnd);
+}
+function lines() {
+	const text = source.value;
+	let count = 1;
+	for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) count++;
+	if (numbers.dataset.count !== String(count)) {
+		numbers.dataset.count = count;
+		numbers.textContent = Array.from({length: count}, (_, i) => i + 1).join("\n");
+	}
+	numbers.scrollTop = source.scrollTop;
+	position();
+}
+function position() {
+	const prefix = source.value.slice(0, source.selectionStart);
+	$("#position").textContent = active && ["split","source"].includes(mode)
+		? t("line") + " " + prefix.split("\n").length + "   " + t("column") + " " + (prefix.length - prefix.lastIndexOf("\n")) : "";
+}
+const guide = $("#sourceGuide"), pin = $("#sourcePin"), rangeMark = $("#sourceRange");
+let guideLine = 0, pinX = 0;
+
+/** スクロール時は元の文字列を再計測せず、表示領域に重なる部分だけを描く。 */
+function placeGuide(follow = false) {
+	if (guide.hidden) return;
+	const width = source.clientWidth, height = source.clientHeight;
+	if (follow) {
+		if (guideLine < source.scrollTop || guideLine + 21 > source.scrollTop + height)
+			source.scrollTop = guideLine - height / 3;
+		if (pinX < source.scrollLeft + 6 || pinX + Math.min(rangeMark.offsetWidth, width / 2) + 8 > source.scrollLeft + width)
+			source.scrollLeft = pinX - width / 4;
+	}
+	guide.style.width = source.offsetLeft + width + "px";
+	guide.style.height = height + "px";
+	guide.style.setProperty("--row", (guideLine - source.scrollTop) + "px");
+	$("#sourceBand").style.left = source.offsetLeft + "px";
+	$("#sourceTrack").style.left = (8 - source.scrollLeft) + "px";
+}
+
+/** Web 側にフォーカスを残し、対応行・文字範囲と入力位置をソースに重ねる。 */
+function selectSource(start, end, breadcrumb) {
+	if (!active || !["split","design"].includes(mode)) return;
+	$("#block").value = design.selection().block || "";
+	$("#breadcrumb").textContent = breadcrumb ?? "";
+	source.setSelectionRange(start, end);
+	active.start = start;
+	active.end = end;
+	if (mode === "split") {
+		const text = source.value;
+		const lineStart = start ? text.lastIndexOf("\n", start - 1) + 1 : 0;
+		guideLine = 8 + (text.slice(0, start).split("\n").length - 1) * 21;
+		guide.hidden = false;
+		$("#sourceLead").textContent = text.slice(lineStart, start);
+		rangeMark.textContent = text.slice(start, end);
+		// 同じ等幅フォントとタブ幅で測り、日本語と半角文字が混在しても位置を合わせる。
+		pinX = 8 + pin.offsetLeft;
+		placeGuide(true);
+	}
+	position();
+}
+source.onscroll = () => {
+	numbers.scrollTop = source.scrollTop;
+	placeGuide();
+};
+source.addEventListener("focus", () => { guide.hidden = true; });
+new ResizeObserver(() => placeGuide(true)).observe(source);
+source.addEventListener("selectionchange", () => {
+	if (document.activeElement !== source) return;
+	position();
+	if (mode === "split") design.reveal(source.selectionStart, source.selectionEnd);
+});
+function snapshot() {
+	return {text: active.text, start: active.start, end: active.end};
+}
+function edit(text, fromDesign, inputType) {
+	if (!active || active.text === text || mode === "preview" || (fromDesign && mode === "source")) return;
+	const now = performance.now();
+	if (!inputType || active.inputType !== inputType || now - active.lastInput > 650) {
+		active.undo.push(snapshot());
+		if (active.undo.length > Math.min(100, 1 + 8000000 / Math.max(text.length, 1))) active.undo.shift();
+	}
+	active.inputType = inputType;
+	active.lastInput = now;
+	active.redo.length = 0;
+	active.text = text;
+	if (fromDesign) source.value = text;
+	else if (mode === "split") {
+		// 古いデザイン画面からの入力で新しい原文を上書きしないようにします。
+		$("#canvas").inert = $("#format").inert = true;
+		clearTimeout(renderTimer);
+		renderTimer = setTimeout(render, 180);
+	}
+	active.start = source.selectionStart;
+	active.end = source.selectionEnd;
+	lines();
+	update();
+	scan(700);
+}
+source.oninput = event => edit(source.value, false, event.inputType);
+source.onbeforeinput = event => {
+	if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+		event.preventDefault();
+		historyStep(event.inputType === "historyUndo");
+	} else if (active) {
+		active.start = source.selectionStart;
+		active.end = source.selectionEnd;
+	}
+};
+function historyStep(undo) {
+	if (!active) return;
+	const from = undo ? active.undo : active.redo;
+	if (!from.length) return;
+	(undo ? active.redo : active.undo).push(snapshot());
+	Object.assign(active, from.pop(), {inputType: null});
+	guide.hidden = true;
+	source.value = active.text;
+	source.setSelectionRange(active.start, active.end);
+	lines();
+	render();
+	update();
+	scan(700);
+}
+$("#undo").onclick = () => historyStep(true);
+$("#redo").onclick = () => historyStep(false);
+document.addEventListener("keydown", event => {
+	if (dialog.open || closing || event.isComposing || !active) return;
+	if (event.key === "Tab" && event.target === source && !event.shiftKey && !event.ctrlKey) {
+		event.preventDefault();
+		source.setRangeText("\t", source.selectionStart, source.selectionEnd, "end");
+		edit(source.value, false);
+	}
+	if (!event.ctrlKey || event.altKey) return;
+	const key = event.key.toLowerCase();
+	if (!["s","z","y"].includes(key)) return;
+	if (event.target instanceof HTMLInputElement && key !== "s") return;
+	event.preventDefault();
+	if (key === "s") save(active);
+	else historyStep(key === "z" && !event.shiftKey);
+});
+
+function promptUser(title, fields, submit) {
+	const owner = active;
+	$("#prompt").textContent = title;
+	$("#fields").replaceChildren();
+	$("#accept").textContent = fields.length ? "OK" : t("save");
+	$("#discard").hidden = !!fields.length;
+	for (const [name, value, minimum, maximum] of fields) {
+		const label = element("label", t(name));
+		const input = element("input");
+		input.name = name;
+		if (typeof value === "boolean") {
+			input.type = "checkbox";
+			input.checked = value;
+		} else if (minimum != null) {
+			input.type = "number";
+			input.min = minimum;
+			input.max = maximum;
+			input.required = minimum > 0;
+		}
+		if (input.type !== "checkbox") input.value = value ?? "";
+		label.append(input);
+		$("#fields").append(label);
+	}
+	dialog.returnValue = "";
+	dialog.onclose = () => {
+		if (fields.length && active !== owner) return;
+		if (dialog.returnValue) submit(dialog.returnValue, new FormData($("form")));
+	};
+	dialog.showModal();
+}
+$("#cancel").onclick = () => dialog.close("");
+// サイトの一覧で検出したファイルだけを候補にし、手入力の相対パスも残す。
+function sitePicker(name, field, accepts) {
+	const input = $("#fields input[name=" + field + "]");
+	const label = element("label", t(name));
+	const picker = element("select");
+	picker.id = name;
+	picker.add(new Option("—", ""));
+	for (const path of files || []) {
+		if (accepts(path)) picker.add(new Option(path, path));
+	}
+	picker.disabled = picker.options.length === 1;
+	picker.onchange = () => {
+		if (picker.value) input.value = "/" + picker.value.split("/").map(encodeURIComponent).join("/");
+	};
+	input.oninput = () => { picker.value = ""; };
+	label.append(picker);
+	input.parentNode.before(label);
+}
+for (const button of all("#format button")) {
+	button.onmousedown = event => event.preventDefault();
+	button.onclick = () => {
+		if (button.dataset.command) return design.command(button.dataset.command);
+		const {src, width, height, href, alt, blank, linkText} = design.selection();
+		switch (button.dataset.dialog) {
+			case "link":
+				promptUser(t("link"), [["href", href], ["linkText", linkText], ["blank", !!blank]],
+					(_, values) => design.command("link", {href: values.get("href"), text: values.get("linkText"), blank: values.has("blank")}));
+				sitePicker("linkFile", "href", isHtml);
+				break;
+			case "image":
+				promptUser(t("image"), [["src", src], ["alt", alt], ["imageWidth", width || "", 0, 32000], ["imageHeight", height || "", 0, 32000]],
+					(_, values) => design.command("image", {src: values.get("src"), alt: values.get("alt"), width: +values.get("imageWidth"), height: +values.get("imageHeight")}));
+				sitePicker("imageFile", "src", path => /\.(?:jpe?g|png|gif|avif|bmp|ico|webp|svg)$/i.test(path));
+				break;
+			case "table":
+				promptUser(t("table"), [["rows", 2, 1, 100], ["cols", 3, 1, 100]],
+					(_, values) => design.command("table", {rows: +values.get("rows"), cols: +values.get("cols")}));
+				break;
+		}
+	};
+}
+$("#color").onchange = event => design.command("color", event.target.value);
+$("#block").onchange = event => design.command("block", event.target.value);
+$("#highlight").onchange = event => design.command("highlight", event.target.value);
+$("#applyHighlight").onclick = () => design.command("highlight", $("#highlight").value);
+$("#applySize").onclick = () => {
+	const input = $("#size");
+	if (input.value && input.reportValidity()) design.command("size", Number(input.value));
+};
+$("#size").onkeydown = event => { if (event.key === "Enter") $("#applySize").click(); };
+$("#sidebar").onclick = () => {
+	const collapsed = $("main").classList.toggle("collapsed");
+	$("#sidebar").setAttribute("aria-pressed", !collapsed);
+	$("#side").inert = $("aside").inert = collapsed;
+};
+function splitter(node, vertical, variable, min, max, pixels = false) {
+	const parent = node.parentNode;
+	const axis = vertical ? "top" : "left";
+	function move(offset) {
+		const rect = parent.getBoundingClientRect();
+		const value = pixels ? offset : 100 * offset / (vertical ? rect.height : rect.width);
+		parent.style.setProperty(variable, Math.max(min, Math.min(max, value)) + (pixels ? "px" : "%"));
+	}
+	node.onpointerdown = event => {
+		node.setPointerCapture(event.pointerId);
+		node.classList.add("moving");
+	};
+	node.onpointermove = event => {
+		if (node.hasPointerCapture(event.pointerId)) move((vertical ? event.clientY : event.clientX) - parent.getBoundingClientRect()[axis]);
+	};
+	node.onlostpointercapture = () => node.classList.remove("moving");
+	node.onkeydown = event => {
+		const direction = vertical ? ["ArrowUp","ArrowDown"] : ["ArrowLeft","ArrowRight"];
+		if (!direction.includes(event.key)) return;
+		event.preventDefault();
+		move(node.getBoundingClientRect()[axis] - parent.getBoundingClientRect()[axis] + (event.key === direction[0] ? -12 : 12));
+	};
+}
+splitter($("#side"), false, "--sidebar", 130, 800, true);
+splitter($("#height"), true, "--folder-height", 10, 65);
+splitter($("#divider"), false, "--split", 15, 85);
+for (const strip of all(".bar, #tabs")) strip.onwheel = event => {
+	if (event.deltaY && !event.ctrlKey) strip.scrollLeft += event.deltaY;
+};
+host.addEventListener("message", ({data}) => {
+	switch (data.type) {
+		case "init": initialize(data); break;
+		case "open": openPage(data.path); break;
+		case "theme": document.documentElement.classList.toggle("dark", data.dark); break;
+		case "files":
+			$("#refresh").disabled = false;
+			window.resetSiteGraph();
+			files = data.files;
+			showFiles();
+			scan();
+			break;
+		case "loaded": loaded(data.path, data.text); break;
+		case "saved": saved(data.path); break;
+		case "error":
+			$("#refresh").disabled = false;
+			lockForClose(false);
+			loading.delete(data.path);
+			if (pages.has(data.path)) pages.get(data.path).pending = null;
+			update();
+			notify(data.message, true);
+			break;
+		case "closing": closePages(); break;
+	}
+});
+post("ready");
+})();
+</script>
+</body>
+</html>

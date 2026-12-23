@@ -1,0 +1,26 @@
+101 ICON "HayateFiler.ico"
+
+// build.rs が Cargo の製品版番号を埋め込んでから RC に渡す。
+1 VERSIONINFO
+FILEVERSION @NUMERIC@
+PRODUCTVERSION @NUMERIC@
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+	BLOCK "StringFileInfo"
+	BEGIN
+		BLOCK "040904B0"
+		BEGIN
+			VALUE "FileDescription", "HayateFiler"
+			VALUE "FileVersion", "@VERSION@.0"
+			VALUE "InternalName", "HayateFiler"
+			VALUE "OriginalFilename", "HayateFiler.exe"
+			VALUE "ProductName", "HayateFiler"
+			VALUE "ProductVersion", "@VERSION@"
+		END
+	END
+	BLOCK "VarFileInfo"
+	BEGIN
+		VALUE "Translation", 0x0409, 1200
+	END
+END
