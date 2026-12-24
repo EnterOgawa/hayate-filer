@@ -47,7 +47,7 @@ HayateFilerは、フォルダを並べて作業できるWindows用ファイラ�
 
 ## 📥 インストール
 
-[リリースページ](https://github.com/EnterOgawa/hayate-filer/releases/latest)の「Assets」から 最新版のセットアップファイル（例 `HayateFiler-1.1.0-windows-x64-setup.exe`）をダウンロードし、画面の案内に沿ってインストールしてください。完了したら、スタートメニューから **HayateFiler** を開きましょう。
+[リリースページ](https://github.com/EnterOgawa/hayate-filer/releases/latest)の「Assets」から 最新版のセットアップファイル（例 `HayateFiler-1.1.1-windows-x64-setup.exe`）をダウンロードし、画面の案内に沿ってインストールしてください。完了したら、スタートメニューから **HayateFiler** を開きましょう。
 
 標準のインストール先は `%LOCALAPPDATA%\Programs\HayateFiler` です。PDFの表示とHTMLのプレビューにはMicrosoft Edge WebView2 Runtimeを使います。
 

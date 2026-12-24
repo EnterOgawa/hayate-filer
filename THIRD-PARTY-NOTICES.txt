@@ -13,7 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 7-Zip 26.06 (Windows x64)
 7-Zip Copyright (C) 1999-2026 Igor Pavlov.
 
-HayateFiler は書庫処理に 7-Zip の一部を使用し、公式の 7z.dll を無改変で同梱します。
+HayateFiler は書庫処理に 7-Zip の一部を使用し、公式の 7z.dll を同梱します。
+配布用インストーラーには、実行コードを変更せずに HayateFiler の配布元が
+デジタル署名を付加した DLL を収録します。
 7z.dll の大部分とその利用には GNU Lesser General Public License (LGPL) 2.1 以降が
 適用されます。
 一部のコードには BSD 2-Clause または BSD 3-Clause が適用されます。
