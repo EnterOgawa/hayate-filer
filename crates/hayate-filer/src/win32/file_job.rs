@@ -2,7 +2,7 @@
 /*!
  * - ファイル: file_job.rs
  * - 概要: 一覧で確定したファイル操作を専用スレッドで直列に実行します
- * - バージョン: 01.26.02
+ * - バージョン: 01.29.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -74,6 +74,8 @@ fn notify_paste(owner: usize) {
 pub(super) const OPEN: usize = 67;
 /// PDF の分割と結合を専用タスクとして扱うメニュー番号です
 pub(super) const PDF_PAGES: usize = 503;
+/// ファイルのバイト単位の分割・結合です
+pub(super) const PARTS: usize = 504;
 /// ローカルに限ってごみ箱確認を省略する Del キー操作です
 pub(super) const DELETE_KEY: usize = 65;
 /// 確認を終えた共有上の削除の完了表示を識別します
@@ -96,6 +98,8 @@ pub(super) fn permanent_key(key: crate::shortcuts::Key) -> Option<usize> {
 enum Task {
 	/// 確定した順番の入力 PDF と分割範囲です
 	Pages(Vec<PathBuf>, String),
+	/// 分割・結合の確定入力と進捗です
+	Parts(super::pdf_pages_dialog::Parts, Arc<transfer::Progress>),
 	/// PC とドライブは依頼時の言語と配色で専用メニューを開きます
 	Compact(Request, &'static crate::language::Labels, bool),
 	/// 貼り付け専用の進捗共有先を持ちます
@@ -211,6 +215,37 @@ fn delete(plan: io::Result<deletion::Plan>, id: usize) -> Outcome {
 }
 
 //------------------------------------------------------------------------------
+/** 生成結果 result から一覧に追加する名前を取り出します。失敗時はエラーを保持します */
+//------------------------------------------------------------------------------
+fn created(result: io::Result<Vec<PathBuf>>) -> Outcome {
+	match result {
+		Ok(outputs) => Outcome::Copied(
+			transfer::Copies::Names(
+				outputs
+					.into_iter()
+					.filter_map(|p| p.file_name().map(|name| name.to_owned()))
+					.collect(),
+			),
+			None,
+		),
+		Err(error) => Outcome::Done(Err(error)),
+	}
+}
+
+//------------------------------------------------------------------------------
+/** 分割・結合の失敗 error に対応する案内を言語 t から借用します */
+//------------------------------------------------------------------------------
+pub(super) fn parts_error(t: &crate::language::Labels, error: &io::Error) -> &'static str {
+	match error.kind() {
+		io::ErrorKind::InvalidInput => t.parts_invalid,
+		io::ErrorKind::InvalidData => t.parts_incomplete,
+		io::ErrorKind::AlreadyExists => t.parts_exists,
+		io::ErrorKind::Interrupted => t.ftp_stopped,
+		_ => t.parts_failed,
+	}
+}
+
+//------------------------------------------------------------------------------
 /**
  * 専用 STA で task を実行し、書庫の選択コピーには clipboard を使います。
  * 通常コピーの着手は owner に非同期通知し、完了時にはコピーと移動を区別して返します。
@@ -219,7 +254,11 @@ fn delete(plan: io::Result<deletion::Plan>, id: usize) -> Outcome {
 //------------------------------------------------------------------------------
 fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner: usize) -> Outcome {
 	let target = match &task {
-		Task::Pages(..) | Task::Paste(..) | Task::Compact(..) | Task::DeleteImage(..) => None,
+		Task::Parts(..)
+		| Task::Pages(..)
+		| Task::Paste(..)
+		| Task::Compact(..)
+		| Task::DeleteImage(..) => None,
 		Task::Approved(_, target) | Task::Start(_, target, _) => target.as_ref(),
 	};
 	// 実行直前に要求元の対象が有効か再確認する
@@ -229,18 +268,16 @@ fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner:
 		return Outcome::Done(Err(e));
 	}
 	match task {
-		Task::Pages(paths, ranges) => match super::pdf_pages::run(&paths, &ranges) {
-			Ok(outputs) => Outcome::Copied(
-				transfer::Copies::Names(
-					outputs
-						.into_iter()
-						.filter_map(|p| p.file_name().map(|name| name.to_owned()))
-						.collect(),
-				),
-				None,
-			),
-			Err(error) => Outcome::Done(Err(error)),
-		},
+		Task::Pages(paths, ranges) => created(super::pdf_pages::run(&paths, &ranges)),
+		Task::Parts(request, progress) => {
+			progress.start_parts();
+			created(super::file_parts::run(
+				&request.paths,
+				request.count,
+				request.restore_bat,
+				&progress,
+			))
+		}
 		Task::Compact(job, labels, dark) => {
 			let previous = super::theme::dark();
 			super::theme::set(dark);
@@ -483,7 +520,7 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 一覧の Esc で進行中の通常コピーだけに停止を要求します。完了は poll で受け取ります */
+	/** 一覧の Esc で進行中の通常コピーや分割・結合に停止を要求します。完了は poll で受け取ります */
 	//------------------------------------------------------------------------------
 	pub(super) fn cancel_copy(&self) -> bool {
 		self.progress
@@ -505,14 +542,14 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 貼り付けの受理から結果回収まで、Windows への委譲中も含めて真を返します */
+	/** 貼り付けまたは分割・結合の受理から結果回収まで、Windows への委譲中も含めて真を返します */
 	//------------------------------------------------------------------------------
-	pub(super) fn pasting(&self) -> bool {
-		self.active == Some(PASTE)
+	pub(super) fn transferring(&self) -> bool {
+		matches!(self.active, Some(PASTE | PARTS))
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで貼り付け中の終了取消を案内します。表示に失敗しても転送と操作受付を維持します */
+	/** UI スレッドで転送中の終了取消を案内します。表示に失敗しても転送と操作受付を維持します */
 	//------------------------------------------------------------------------------
 	pub(super) fn notify_exit_blocked(&mut self, ui: &mut Screen) {
 		self.exit_notice = Some(Instant::now());
@@ -593,6 +630,23 @@ impl Jobs {
 			labels.context_error
 		};
 		status::notice(ui, message)
+	}
+
+	//------------------------------------------------------------------------------
+	/** 確定した request を専用スレッドに送ります。出力先の取得や受付に失敗した場合は処理しません */
+	//------------------------------------------------------------------------------
+	pub(super) fn parts(&mut self, request: super::pdf_pages_dialog::Parts) -> bool {
+		let Some(folder) = request
+			.paths
+			.first()
+			.and_then(|p| p.parent())
+			.map(PathBuf::from)
+		else {
+			return false;
+		};
+		let display = copy_dialog::Display::default();
+		let task = Task::Parts(request, Arc::clone(&display.shared));
+		self.enqueue_task(PARTS, Some(folder), None, task, Some(display))
 	}
 
 	//------------------------------------------------------------------------------
@@ -852,6 +906,7 @@ impl Jobs {
 				{
 					// 同じ完了経路を使う PDF 出力と圧縮を通常のコピーから区別する
 					let operation = match action {
+						Some(PARTS) => super::operation_history::NotedOperation::Parts,
 						Some(PDF_PAGES) => super::operation_history::NotedOperation::PdfOutput,
 						Some(PASTE) => super::operation_history::NotedOperation::Copy,
 						_ => super::operation_history::NotedOperation::Compress,
@@ -868,6 +923,9 @@ impl Jobs {
 				super::copied(&mut ui.panes, folder, copies)?;
 				// シェルへ委譲したときは独自の進捗や完了件数を表示しない
 				return match snapshot {
+					_ if action == Some(PARTS) => {
+						status::notice(ui, ui.layout.language.labels().parts_done)
+					}
 					Some(snapshot) => status::notice(
 						ui,
 						&snapshot.message(ui.layout.language.labels(), Some(&Ok(()))),
@@ -948,7 +1006,8 @@ impl Jobs {
 				// ペインの移動後も貼り付け開始時に確定したコピー先を表示する
 				if let Some(progress) = &mut self.progress
 					&& let Some(destination) = self.folder.as_deref()
-					&& let Some(text) = progress.refresh(ui, destination)
+					&& let Some(text) =
+						progress.refresh(ui, destination, self.active == Some(PARTS))
 				{
 					// 進捗ダイアログは更新し続け、状態欄だけは終了取消の案内を数秒間優先する
 					if self
@@ -976,6 +1035,23 @@ impl Jobs {
 		let labels = ui.layout.language.labels();
 		status::clear_notice(ui);
 		// 進捗画面を先に破棄し、通信路の切断時も回収時点の確定件数と失敗を残す
+		if id == PARTS {
+			self.progress = None;
+			super::reconcile(ui, self.folder.as_deref(), None)?;
+			// 回収失敗などでファイルが残ったときは、調査に必要な詳細も表示する
+			return match result {
+				Err(error) if error.kind() == io::ErrorKind::Other => status::notice(
+					ui,
+					&format!(
+						"{}  {}",
+						labels.parts_failed,
+						error.to_string().replace('\n', "  ")
+					),
+				),
+				Err(error) => status::notice(ui, parts_error(labels, &error)),
+				Ok(()) => status::notice(ui, labels.parts_done),
+			};
+		}
 		if let Some(snapshot) = self.progress.take().and_then(|p| p.shared.snapshot()) {
 			super::reconcile(ui, self.folder.as_deref(), None)?;
 			return status::notice(ui, &snapshot.message(labels, Some(&result)));

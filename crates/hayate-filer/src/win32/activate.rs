@@ -2,7 +2,7 @@
 /*!
  * - ファイル: activate.rs
  * - 概要: ファイルの種類から開く方法を決定します
- * - バージョン: 01.08.01
+ * - バージョン: 01.09.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -133,9 +133,9 @@ pub(super) fn file(
 		}
 	}
 	let labels = ui.layout.language.labels();
-	let pasting = jobs.pasting();
-	// 貼り付け以外の変更中は対象を開かない
-	if (jobs.busy() && !pasting) || rename::busy(ui) {
+	let transferring = jobs.transferring();
+	// 転送以外の変更中は対象を開かない
+	if (jobs.busy() && !transferring) || rename::busy(ui) {
 		return status::notice(ui, labels.context_busy);
 	}
 	let path = pane.tabs[pane.current].path.join(&entry.name);
@@ -148,7 +148,7 @@ pub(super) fn file(
 			Ok(()) => Ok(()),
 			Err(_) => status::notice(ui, labels.html_failed),
 		},
-		Handler::Archive if pasting => status::notice(ui, labels.context_busy),
+		Handler::Archive if transferring => status::notice(ui, labels.context_busy),
 		Handler::Archive => archive_dialog::open(ui, &path),
 		Handler::Pdf => match pdf_viewer::open(ui, path) {
 			Ok(()) => Ok(()),
@@ -167,7 +167,7 @@ pub(super) fn file(
 			Err(_) => status::notice(ui, labels.viewer_failed),
 		},
 		// 貼り付け中の起動要求には別の受付先を使う
-		Handler::Associated => (if pasting { opening } else { jobs }).submit(
+		Handler::Associated => (if transferring { opening } else { jobs }).submit(
 			ui,
 			Request {
 				id: OPEN,

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: copy_dialog.rs
  * - 概要: 通常コピーの進捗を表示し、主画面の操作を妨げずに中止を受け付けます
- * - バージョン: 01.01.01
+ * - バージョン: 01.02.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -50,7 +50,12 @@ impl Display {
 	//------------------------------------------------------------------------------
 	/** ui で開始時の destination と進捗を表示します。状態欄の案内が不要な間だけ None を返します */
 	//------------------------------------------------------------------------------
-	pub(super) fn refresh(&mut self, ui: &Screen, destination: &Path) -> Option<String> {
+	pub(super) fn refresh(
+		&mut self,
+		ui: &Screen,
+		destination: &Path,
+		parts: bool,
+	) -> Option<String> {
 		// 列挙中に画面を開いた後で競合が見つかり、シェルに引き継ぐ場合もある
 		let Some(snapshot) = self.shared.snapshot() else {
 			// 引き継ぎ後は一覧の Esc を案内し続けず、受付時の表示に戻す
@@ -61,7 +66,7 @@ impl Display {
 		};
 		// 作成と更新は一つの画面だけを対象とし、失敗時も状態欄と一覧の Esc を残す
 		match &self.window {
-			None => self.window = Some(Window::open(ui, destination, &snapshot)),
+			None => self.window = Some(Window::open(ui, destination, &snapshot, parts)),
 			Some(Ok(window)) => {
 				// 進捗が止まったように見える古い画面を残さない
 				if let Err(error) = window.update(ui.layout.language, destination, &snapshot) {
@@ -70,7 +75,12 @@ impl Display {
 			}
 			Some(Err(_)) => {}
 		}
-		Some(snapshot.message(ui.layout.language.labels(), None))
+		let labels = ui.layout.language.labels();
+		Some(if parts {
+			labels.parts_busy.to_owned()
+		} else {
+			snapshot.message(labels, None)
+		})
 	}
 
 	//------------------------------------------------------------------------------
@@ -112,6 +122,8 @@ impl Display {
 
 /// 主画面の表示言語に追従し、専用フォントをコピーの完了まで維持します
 struct Window {
+	/// 分割・結合ではコピー専用の案内を表示しません
+	parts: bool,
 	/// 子と専用フォントの所有者です
 	frame: frame::Frame,
 	/// 表題と固定ラベルを最後に更新した言語です
@@ -132,10 +144,23 @@ impl Window {
 	//------------------------------------------------------------------------------
 	/** ui の入力先を維持して destination と snapshot を表示します。失敗時は画面を破棄します */
 	//------------------------------------------------------------------------------
-	fn open(ui: &Screen, destination: &Path, snapshot: &transfer::Snapshot) -> io::Result<Self> {
+	fn open(
+		ui: &Screen,
+		destination: &Path,
+		snapshot: &transfer::Snapshot,
+		parts: bool,
+	) -> io::Result<Self> {
 		let language = ui.layout.language;
 		let labels = language.labels();
-		let title = format!("{} — {}", labels.copy_title, crate::TITLE);
+		let title = format!(
+			"{} — {}",
+			if parts {
+				labels.parts_title
+			} else {
+				labels.copy_title
+			},
+			crate::TITLE
+		);
 		let unit = ui.frame.px.max(12);
 		let width = 34 * unit;
 		let button = 7 * unit;
@@ -167,7 +192,15 @@ impl Window {
 				id,
 			)
 		};
-		let path = format!("{}   {}", labels.copy_destination, destination.display());
+		let path = format!(
+			"{}   {}",
+			if parts {
+				labels.folder
+			} else {
+				labels.copy_destination
+			},
+			destination.display()
+		);
 		let target = label(&path, SS_PATHELLIPSIS, DESTINATION)?;
 		let bar = frame::child(&frame, cc::PROGRESS_CLASSW, "", cc::PBS_SMOOTH, BAR)?;
 		let details = label("", 0, DETAILS)?;
@@ -188,6 +221,7 @@ impl Window {
 		unsafe { wm::SendMessageW(bar, cc::PBM_SETRANGE32, 0, 100) };
 		let window = Self {
 			frame,
+			parts,
 			language: Cell::new(language),
 			target,
 			bar,
@@ -213,8 +247,24 @@ impl Window {
 		let labels = language.labels();
 		// 主画面で言語を切り替えたら画面の位置を保ったまま固定ラベルも切り替える
 		if self.language.get() != language {
-			let title = format!("{} — {}", labels.copy_title, crate::TITLE);
-			let path = format!("{}   {}", labels.copy_destination, destination.display());
+			let title = format!(
+				"{} — {}",
+				if self.parts {
+					labels.parts_title
+				} else {
+					labels.copy_title
+				},
+				crate::TITLE
+			);
+			let path = format!(
+				"{}   {}",
+				if self.parts {
+					labels.folder
+				} else {
+					labels.copy_destination
+				},
+				destination.display()
+			);
 			// SAFETY: 同一スレッドの所有画面に終端付きの文字列を同期更新中だけ渡す
 			unsafe {
 				check(wm::SetWindowTextW(self.frame.handle, wide(&title).as_ptr()))?;
@@ -229,6 +279,7 @@ impl Window {
 		let percent = snapshot.percent();
 		// 列挙中や停止要求中は不確かな完了見込みを示さず、処理段階を示す
 		let details = match percent {
+			_ if snapshot.stopping && self.parts => labels.sync_stopping.to_owned(),
 			_ if snapshot.stopping => labels.copy_stopping.to_owned(),
 			Some(value) => format!(
 				"{value}%      {} / {}      {:.1} MiB/s",
@@ -236,6 +287,7 @@ impl Window {
 				amount(snapshot.totals.map_or(0, |total| total.bytes)),
 				snapshot.speed
 			),
+			None if self.parts => labels.parts_busy.to_owned(),
 			None => labels.copy_preparing.to_owned(),
 		};
 		let files = snapshot.totals.map_or_else(String::new, |total| {

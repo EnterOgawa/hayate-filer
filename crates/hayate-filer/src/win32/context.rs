@@ -2,7 +2,7 @@
 /*!
  * - ファイル: context.rs
  * - 概要: ファイル一覧の右クリックとキー操作を同じ選択対象に適用します
- * - バージョン: 01.26.01
+ * - バージョン: 01.28.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -456,6 +456,12 @@ fn choose(
 		}
 		// フォルダが含まれるときはハッシュ計算を提示しない
 		if indices.iter().all(|&i| !pane.entries[i].is_dir) {
+			let label = if indices.len() == 1 {
+				t.parts_split
+			} else {
+				t.parts_merge
+			};
+			add(file_job::PARTS, &format!("{label} (&J)"))?;
 			add(HASH, t.hash_menu)?;
 			frame::append_remote_menu(menu.0, t)?;
 		}
@@ -654,6 +660,7 @@ pub(super) fn dispatch(
 		return super::rename::create(ui, id == NEW_FOLDER);
 	}
 	// 背景操作は表示中のフォルダを使い、選択操作はここで対象パスを確定する
+	let source_size = indices.first().and_then(|&i| pane.entries[i].size);
 	let paths: Vec<_> = if indices.is_empty() {
 		vec![folder.clone()]
 	} else {
@@ -663,6 +670,20 @@ pub(super) fn dispatch(
 			.collect()
 	};
 	// ダイアログで確定した並びと範囲をそのまま作業スレッドに渡す
+	if id == file_job::PARTS {
+		return match super::pdf_pages_dialog::choose_parts(ui, paths, source_size) {
+			Ok(Some(request)) => status::notice(
+				ui,
+				if jobs.parts(request) {
+					t.parts_busy
+				} else {
+					t.context_busy
+				},
+			),
+			Ok(None) => Ok(()),
+			Err(error) => status::notice(ui, file_job::parts_error(t, &error)),
+		};
+	}
 	if id == file_job::PDF_PAGES {
 		return match super::pdf_pages_dialog::choose(ui, paths) {
 			Ok(Some((paths, ranges))) => {

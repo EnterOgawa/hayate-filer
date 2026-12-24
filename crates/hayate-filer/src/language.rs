@@ -2,7 +2,7 @@
 /*!
  * - ファイル: language.rs
  * - 概要: 組み込まれた翻訳と言語コードを対応付けます
- * - バージョン: 01.94.01
+ * - バージョン: 01.98.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -1261,6 +1261,40 @@ pub(crate) struct Labels {
 	pub(crate) archive_loading: &'static str,
 	/// アーカイブを読み込めませんでした。 の表示文言
 	pub(crate) archive_failed: &'static str,
+	/// ファイルの分割・結合画面のタイトル
+	pub(crate) parts_title: &'static str,
+	/// ファイルの分割操作名
+	pub(crate) parts_split: &'static str,
+	/// ファイルの結合操作名
+	pub(crate) parts_merge: &'static str,
+	/// 分割後の1ファイルあたりのサイズの見出し
+	pub(crate) parts_size: &'static str,
+	/// 分割ファイルの保存場所と名前の形式を示す案内
+	pub(crate) parts_hint: &'static str,
+	/// 分割時に復元用のバッチファイルを作成するチェックボックスの表示名
+	pub(crate) parts_restore_bat: &'static str,
+	/// 一覧の順序でファイルを連結する場合の案内
+	pub(crate) parts_merge_hint: &'static str,
+	/// 番号順に分割ファイルを復元する場合の案内
+	pub(crate) parts_order: &'static str,
+	/// 分割・結合処理中の状態表示
+	pub(crate) parts_busy: &'static str,
+	/// 分割数の入力欄名
+	pub(crate) parts_count: &'static str,
+	/// 入力した分割数で分割できない状態
+	pub(crate) parts_unavailable: &'static str,
+	/// 元のファイルが分割できないサイズの場合の案内
+	pub(crate) parts_tiny: &'static str,
+	/// 分割数の入力範囲と元ファイルのバイト数による制約の案内
+	pub(crate) parts_invalid: &'static str,
+	/// 分割ファイルに欠番や混在がある場合の案内
+	pub(crate) parts_incomplete: &'static str,
+	/// 出力先に同名の分割ファイルがある場合の案内
+	pub(crate) parts_exists: &'static str,
+	/// ファイルの分割・結合に失敗した場合の案内
+	pub(crate) parts_failed: &'static str,
+	/// ファイルの分割・結合の完了通知
+	pub(crate) parts_done: &'static str,
 	/// PDFを分割
 	pub(crate) pdf_split: &'static str,
 	/// PDFを結合

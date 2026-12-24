@@ -2,7 +2,7 @@
 /*!
  * - ファイル: win32.rs
  * - 概要: 共有ツリーと各ペインの表示要求を UI スレッドで調停します
- * - バージョン: 01.76.01
+ * - バージョン: 01.77.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -37,6 +37,7 @@ mod drag_source;
 mod editor;
 mod file_icons;
 mod file_job;
+mod file_parts;
 mod frame;
 pub(crate) mod ftp;
 mod hash;
@@ -1113,7 +1114,7 @@ fn open_editor(ui: &mut Screen) -> io::Result<()> {
 //------------------------------------------------------------------------------
 /**
  * UI スレッドで主画面と編集画面の終了可否を確定します。
- * jobs が貼り付け中なら終了を予約せず、画面とワーカーを維持したまま偽を返します。
+ * jobs が転送中なら終了を予約せず、画面とワーカーを維持したまま偽を返します。
  * いずれかが保存中か、変更の破棄が取り消された場合は偽を返し、両方の編集状態を保持します
  */
 //------------------------------------------------------------------------------
@@ -1123,7 +1124,7 @@ fn begin_close(
 	hex_editor: &mut Option<hex::Editor>,
 ) -> bool {
 	// 終了待ちに入るとファイルを開けなくなるため、転送中は通常の操作を継続する
-	if jobs.pasting() {
+	if jobs.transferring() {
 		jobs.notify_exit_blocked(ui);
 		return false;
 	}

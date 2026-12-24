@@ -2,7 +2,7 @@
 /*!
  * - ファイル: operation_history.rs
  * - 概要: 主画面の操作履歴を表示し、照合可能な改名と移動を元に戻すか、やり直します
- * - バージョン: 01.01.01
+ * - バージョン: 01.02.00
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -84,6 +84,8 @@ pub(super) enum NotedOperation {
 	Compress,
 	/// PDF の分割または結合による出力です
 	PdfOutput,
+	/// ファイルの分割または結合です
+	Parts,
 	/// 項目の完全削除です
 	Delete,
 	/// 項目をごみ箱へ移動する操作です
@@ -140,6 +142,7 @@ impl Summary {
 			Operation::Note(NotedOperation::Copy) => labels.capture_copy,
 			Operation::Note(NotedOperation::Compress) => labels.history_compress,
 			Operation::Note(NotedOperation::PdfOutput) => labels.history_pdf_output,
+			Operation::Note(NotedOperation::Parts) => labels.parts_title,
 			Operation::Note(NotedOperation::Delete) => labels.capture_delete,
 			Operation::Note(NotedOperation::Recycle) => labels.recycle_title,
 		};
