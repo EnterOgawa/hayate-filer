@@ -8,7 +8,7 @@
 
 HayateFilerは、フォルダを並べて作業できるWindows用ファイラーです。写真をまとめてNASへ[高速コピー](#fast-copy)しながら、別のタブで資料を探したり、PDFを開いたりできます。よく使うフォルダの組み合わせは[作業セット](#worksets)に保存して、次回もすぐに呼び出せます。
 
-**[HayateFilerをダウンロード（Windows x64）](https://github.com/EnterOgawa/hayate-filer/releases/latest)**
+**[Microsoft Store から入手する](https://apps.microsoft.com/detail/XP9K37CZFNG4Z2)**　·　**[GitHub からダウンロード（Windows x64）](https://github.com/EnterOgawa/hayate-filer/releases/latest)**
 
 [基本操作早見表](#quick-keys)　·　[設定の保存と引っ越し](#settings-backup)　·　[よくある質問](#faq)
 
@@ -47,7 +47,9 @@ HayateFilerは、フォルダを並べて作業できるWindows用ファイラ�
 
 ## 📥 インストール
 
-[リリースページ](https://github.com/EnterOgawa/hayate-filer/releases/latest)の「Assets」から 最新版のセットアップファイル（例 `HayateFiler-1.1.1-windows-x64-setup.exe`）をダウンロードし、画面の案内に沿ってインストールしてください。完了したら、スタートメニューから **HayateFiler** を開きましょう。
+[Microsoft Store](https://apps.microsoft.com/detail/XP9K37CZFNG4Z2) からインストールできます。Windows でストアアプリを直接開くには、`Win+R` を押して `ms-windows-store://pdp/?productid=XP9K37CZFNG4Z2` を入力し、Enter を押します。
+
+GitHub から入手する場合は、[リリースページ](https://github.com/EnterOgawa/hayate-filer/releases/latest)の「Assets」から 最新版のセットアップファイル（例 `HayateFiler-1.1.1-windows-x64-setup.exe`）をダウンロードし、画面の案内に沿ってインストールしてください。完了したら、スタートメニューから **HayateFiler** を開きましょう。
 
 標準のインストール先は `%LOCALAPPDATA%\Programs\HayateFiler` です。PDFの表示とHTMLのプレビューにはMicrosoft Edge WebView2 Runtimeを使います。
 
