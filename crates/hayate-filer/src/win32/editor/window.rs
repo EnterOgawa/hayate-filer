@@ -2,7 +2,7 @@
 /*!
  * - ファイル: window.rs
  * - 概要: 独自テキスト編集画面、検索・置換欄と関数一覧を配置します
- * - バージョン: 01.10.02
+ * - バージョン: 01.12.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -104,6 +104,8 @@ pub(super) fn checked(h: HWND) -> bool {
 
 /// 主画面と別の編集ウィンドウです
 pub(super) struct Window {
+	/// ノートの画面だけが保持する左ペインです
+	pub notes: Option<super::notes::Sidebar>,
 	/// 検索条件を閉じた後も保持します
 	pub find: frame::Frame,
 	/// 行番号入力用の画面です
@@ -310,6 +312,7 @@ impl Window {
 		}
 		let font = super::font::Font::new(frame.px)?;
 		let win = Self {
+			notes: None,
 			find,
 			jump,
 			frame,
@@ -469,10 +472,15 @@ impl Window {
 		let status = self
 			.status_height(r.right - 2 * pad, u)
 			.min((bottom - 4 * u).max(2 * u));
-		let w = (r.right - pad) / self.count as i32;
+		let left = if let Some(notes) = &self.notes {
+			notes.arrange(r.right, bottom - status, u)?
+		} else {
+			0
+		};
+		let w = (r.right - pad - left) / self.count as i32;
 		// 各文書のパス欄と本文を同じ幅にそろえ、下部の状態欄を空ける
 		for i in 0..self.count {
-			let x = pad + w * i as i32;
+			let x = left + pad + w * i as i32;
 			place(self.h(21 + i), x, 0, w - pad, 2 * u)?;
 			place(self.h(i), x, 2 * u, w - pad, bottom - status - 2 * u)?;
 		}
@@ -483,15 +491,15 @@ impl Window {
 			r.right - 2 * pad,
 			status - u / 2,
 		)?;
-		let bar = (r.right / 4).min(22 * u);
+		let bar = ((r.right - left) / 4).min(22 * u);
 		let button = (r.right / 5).min(8 * u);
 		let y = 0;
-		place(self.h(13), pad, y + u / 2, bar, u)?;
+		place(self.h(13), left + pad, y + u / 2, bar, u)?;
 		place(
 			self.h(15),
-			bar + 3 * pad,
+			left + bar + 3 * pad,
 			y,
-			r.right - bar - button - 5 * pad,
+			r.right - left - bar - button - 5 * pad,
 			2 * u,
 		)?;
 		place(self.h(23), r.right - button - pad, y, button, 2 * u)?;
@@ -598,7 +606,11 @@ impl Window {
 			self.frame.handle,
 			&format!(
 				"{} — {} — {}",
-				self.t.editor_title,
+				if self.notes.is_some() {
+					"Hayate Notes"
+				} else {
+					self.t.editor_title
+				},
 				crate::TITLE,
 				names.join("  ↔  ")
 			),

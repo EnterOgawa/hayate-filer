@@ -2,7 +2,7 @@
 /*!
  * - ファイル: format.rs
  * - 概要: PDF 編集の表示倍率、太字と文字色の操作をまとめます
- * - バージョン: 01.00.02
+ * - バージョン: 01.01.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -176,7 +176,7 @@ impl Bar {
 	//------------------------------------------------------------------------------
 	/** 編集ペイン幅に合わせ、ラベルの隣にドロップダウンを配置します */
 	//------------------------------------------------------------------------------
-	pub(super) fn layout(&self, left: i32, available: i32, px: i32) -> io::Result<()> {
+	pub(super) fn layout(&self, left: i32, top: i32, available: i32, px: i32) -> io::Result<()> {
 		let unit = (available / 32).clamp(1, px);
 		let mut x = left;
 		// 六つの子を幅の比率に従って左から配置する
@@ -185,7 +185,7 @@ impl Bar {
 				self.controls[i],
 				x,
 				// 色見出しの文字高を隣の入力欄に合わせる
-				3 * px + if i == 4 { px / 2 } else { 0 },
+				top + 3 * px + if i == 4 { px / 2 } else { 0 },
 				(unit * n - 3).max(1),
 				// 色の候補を開けるようコンボだけ縦方向の余白を取る
 				if i == 5 { px * 19 } else { 2 * px },

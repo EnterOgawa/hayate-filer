@@ -2,7 +2,7 @@
 /*!
  * - ファイル: capture.rs
  * - 概要: 画面取得キーの登録、領域選択と編集画面の管理を行います
- * - バージョン: 01.05.02
+ * - バージョン: 01.06.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -118,6 +118,25 @@ impl Session {
 		msg: &wm::MSG,
 		closing: bool,
 	) -> io::Result<bool> {
+		if !closing
+			&& matches!(msg.message, wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK)
+			&& let Some((width, height, pixels)) = super::editor::note_edit(ui, msg)
+		{
+			if editor::open(
+				&mut self.editor,
+				ui,
+				Shot {
+					width,
+					height,
+					pixels,
+				},
+			)
+			.is_err()
+			{
+				status::notice(ui, ui.layout.language.labels().capture_error)?;
+			}
+			return Ok(true);
+		}
 		// 取得用のホットキーとメニュー操作を主画面で同じ処理にまとめる
 		if msg.hwnd == self.window
 			&& matches!(msg.message, wm::WM_HOTKEY | super::frame::COMMAND)

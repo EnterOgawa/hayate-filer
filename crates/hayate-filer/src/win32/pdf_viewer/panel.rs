@@ -2,7 +2,7 @@
 /*!
  * - ファイル: panel.rs
  * - 概要: PDF 本文の選択、変更履歴と非同期の別名保存を管理します
- * - バージョン: 01.05.02
+ * - バージョン: 01.06.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -927,7 +927,13 @@ impl Panel {
 	//------------------------------------------------------------------------------
 	pub(super) fn create(frame: &Frame, t: &Labels) -> io::Result<Self> {
 		let button = |label, id| frame::child(frame, w!("BUTTON"), label, wm::WS_TABSTOP, id);
-		let toggle = button(t.pdf_edit, EDIT)?;
+		let toggle = frame::child(
+			frame,
+			w!("BUTTON"),
+			t.pdf_edit,
+			wm::WS_TABSTOP | wm::BS_ICON as u32,
+			EDIT,
+		)?;
 		let children = [
 			frame::child(
 				frame,
@@ -1041,21 +1047,28 @@ impl Panel {
 		let side = (width / 3).min(42 * px).max((24 * px).min(width / 2));
 		let w = (side - 2 * px).max(3);
 		let line = px * 2;
-		let bottom = (height - line).max(0);
+		let top = 3 * px;
+		let bottom = (height - line - px / 2).max(0);
 		let edit = (bottom - 3 * px).max(0);
-		place(heading, px, px / 2, w, line - px / 2)?;
-		place(list, px, line, w, (edit - 3 * px).max(1))?;
+		place(heading, px, top + px / 2, w, line - px / 2)?;
+		place(list, px, top + line, w, (edit - top - 3 * px).max(1))?;
 		self.home = (px, edit, w);
 		let available = (width - side - px).max(6);
 		let size = (available / 6).clamp(1, 7 * px);
 		let label_width = (available - 4 * size)
 			.saturating_sub(5 * px)
 			.clamp(0, 8 * px);
-		place(self.size_label, side + 4 * size, px - 2, label_width, line)?;
+		place(
+			self.size_label,
+			side + 4 * size,
+			top + px - 2,
+			label_width,
+			line,
+		)?;
 		place(
 			self.size_box,
 			side + 4 * size + label_width,
-			px / 2,
+			top + px / 2,
 			(available - 4 * size - label_width).clamp(1, 6 * px),
 			px * 18,
 		)?;
@@ -1065,17 +1078,17 @@ impl Panel {
 				*h,
 				side + i as i32 * size,
 				// ページ番号の文字位置を両隣のボタン内の文字に合わせる
-				if i == 2 { px - 2 } else { px / 2 },
+				top + if i == 2 { px - 2 } else { px / 2 },
 				(size - 3).max(1),
 				line,
 			)?;
 		}
-		self.bar.layout(side, available, px)?;
+		self.bar.layout(side, top, available, px)?;
 		self.canvas.layout(
 			side,
-			6 * px,
+			top + 6 * px,
 			(width - side - px).max(1),
-			(height - 6 * px).max(1),
+			(height - top - 6 * px).max(1),
 		)?;
 		self.position()?;
 		// 反映と取り消しより保存を広くし、一覧下の幅を三分割する

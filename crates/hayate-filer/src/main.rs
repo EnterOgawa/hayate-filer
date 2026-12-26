@@ -2,7 +2,7 @@
 /*!
  * - ファイル: main.rs
  * - 概要: HayateFiler の基本画面を起動します
- * - バージョン: 01.19.01
+ * - バージョン: 01.21.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: Windows 版の基本表示用。
  */
 //------------------------------------------------------------------------------
 
@@ -86,7 +88,15 @@ fn main() -> io::Result<()> {
 	}
 	// 明示された開始位置を優先し、作業ディレクトリを変更しない
 	let mut args = std::env::args_os().skip(1);
-	let path = match args.next() {
+	let first = args.next();
+	if first.as_deref() == Some(std::ffi::OsStr::new("--read-onenote")) {
+		return win32::one_bridge::serve(args);
+	}
+	let notes = first.as_deref() == Some(std::ffi::OsStr::new("--notes"));
+	if notes && args.next().is_some() {
+		return Err(io::ErrorKind::InvalidInput.into());
+	}
+	let path = match first.filter(|_| !notes) {
 		Some(arg) if arg == "--import-sites" => {
 			let file = args.next().ok_or(io::ErrorKind::InvalidInput)?;
 			// 余分な引数を無視して別の対象を開かない
@@ -171,6 +181,7 @@ fn main() -> io::Result<()> {
 					original,
 					font,
 					win32::Initial {
+						notes,
 						dark: dark.unwrap_or(false),
 						size: size.unwrap_or(settings::WindowSize::INITIAL),
 						editor_size,

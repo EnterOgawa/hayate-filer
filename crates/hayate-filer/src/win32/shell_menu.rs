@@ -2,7 +2,7 @@
 /*!
  * - ファイル: shell_menu.rs
  * - 概要: PC、ドライブ、一覧の選択項目とフォルダ背景の操作を Windows シェルへ渡します
- * - バージョン: 01.07.02
+ * - バージョン: 01.08.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: OLE 初期化済みの専用 STA 内で使用します。標準メニューとダイアログの描画は OS に委ねます。
  */
 //------------------------------------------------------------------------------
 
@@ -503,13 +505,17 @@ fn dialog_owner(point: POINT) -> io::Result<Owner> {
 
 //------------------------------------------------------------------------------
 /**
- * 専用 STA でドロップ元 sources を destination にコピーします。標準画面が主画面を無効化しないよう、
+ * 専用 STA でドロップ元 sources を destination に moving が真なら移動し、偽ならコピーします。標準画面が主画面を無効化しないよう、
  * 操作終了まで同じ STA に所有者を保持します。作成失敗時は未実行、転送失敗時は確定済みの出力を保持します
  */
 //------------------------------------------------------------------------------
-pub(super) fn copy_dropped(sources: &[PathBuf], destination: &std::path::Path) -> io::Result<()> {
+pub(super) fn transfer_dropped(
+	sources: &[PathBuf],
+	destination: &std::path::Path,
+	moving: bool,
+) -> io::Result<()> {
 	let owner = dialog_owner(POINT::default())?;
-	super::transfer::shell_copy(sources, destination, owner.0)
+	super::transfer::shell_transfer(sources, destination, owner.0, moving)
 }
 
 impl Drop for Owner {

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: pdf_viewer.rs
  * - 概要: ローカル PDF を WebView2 で表示し、テキストの選択・コピー、本文編集と印刷を提供します
- * - バージョン: 01.04.01
+ * - バージョン: 01.08.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -27,6 +27,8 @@ mod font;
 mod format;
 mod geometry;
 mod panel;
+mod split;
+mod split_dialog;
 
 use super::{
 	Screen,
@@ -56,6 +58,9 @@ use windows_sys::{
 };
 
 const STATUS: usize = 2305;
+const COPY_FAILED: &str = "コピーできませんでした。Ctrl+C をお試しください。";
+const COPY: usize = 2327;
+const SPLIT: usize = 2326;
 const PRINT: usize = 2306;
 const CLOSE: usize = 2;
 
@@ -65,22 +70,32 @@ pub(super) struct Dialog {
 	browser: Rc<Browser>,
 	/// UI ループで主画面の所有権を移すときのサイズを抑えるため、編集状態を別に確保します
 	panel: Box<panel::Panel>,
+	/// ボタンが借用する画像です。親の破棄後まで保持します
+	icons: std::cell::RefCell<super::tools::Tools<3>>,
+	/// 親とともに破棄する操作説明です
+	tips: sys::HWND,
 }
 
 /// WebView2 のコールバックが UI スレッドで弱参照から取得できる閲覧部です
 struct Browser {
 	/// WebView2 を閉じた後に破棄する親です
 	frame: Frame,
-	/// 編集中は閲覧の完了通知で状態欄と印刷ボタンを上書きしません
+	/// 編集中は閲覧の完了通知で状態欄と分割ボタンを上書きしません
 	editing: Cell<bool>,
+	/// 印刷プレビューが閲覧面に重なっている間だけ真です
+	preview: Cell<bool>,
 	/// 読込状態と原文のパスを表示します
 	status: sys::HWND,
-	/// 読込成功後に有効にする印刷ボタンです
-	print: sys::HWND,
+	/// 標準タイトルバーに戻すファイル名と版数です
+	title: String,
+	/// 編集に切り替える子ボタンです
+	toggle: sys::HWND,
+	/// 閲覧中の原本を安全分割するボタンです
+	split: sys::HWND,
+	/// 閲覧時の本文コピーです
+	copy: sys::HWND,
 	/// 閲覧画面の読み込み結果です。初回の通知までは未確定です
 	loaded: Cell<Option<bool>>,
-	/// 閉じるボタンです
-	close: sys::HWND,
 	/// 初期化中の通知にも使う表示言語です
 	labels: &'static Labels,
 	/// 開く時点で選択したパスです
@@ -163,6 +178,7 @@ impl Dialog {
 		self.panel.command(pdf, word)?;
 		// 閲覧部と編集部のどちらを配置するかは切り替え完了後に判定する
 		if word == panel::EDIT {
+			self.toolbar();
 			self.arrange()?;
 		}
 		Ok(())
@@ -173,6 +189,32 @@ impl Dialog {
 	//------------------------------------------------------------------------------
 	pub(super) fn palette(&self) {
 		self.browser.palette();
+		self.toolbar();
+	}
+
+	//------------------------------------------------------------------------------
+	/** 表示テーマと閲覧・編集の状態に合わせ、操作名と図柄を同期します */
+	//------------------------------------------------------------------------------
+	fn toolbar(&self) {
+		let b = &self.browser;
+		let editing = b.editing.get();
+		if let Ok(icons) = super::tools::pdf_icons([self.panel.toggle, b.split, b.copy], editing) {
+			self.icons.replace(icons);
+		}
+		if !self.tips.is_null() {
+			super::tools::update_hints(
+				self.tips,
+				b.frame.handle,
+				&[(
+					self.panel.toggle,
+					if editing {
+						b.labels.pdf_done
+					} else {
+						b.labels.pdf_edit
+					},
+				)],
+			);
+		}
 	}
 
 	//------------------------------------------------------------------------------
@@ -182,22 +224,10 @@ impl Dialog {
 		let pdf = &self.browser;
 		let area = pdf.viewport()?;
 		let px = pdf.frame.px.max(12);
-		let top = area.bottom;
-		let left = (area.right - 8 * px).max(1);
-		// 閲覧中は非表示の入力位置や選択を変更しない
 		if pdf.editing.get() {
-			self.panel.layout(area.right, top, px)?;
+			self.panel.layout(area.right, area.bottom, px)?;
 		}
-		place(pdf.status, px, top, (left - 19 * px).max(1), 3 * px)?;
-		place(
-			self.panel.toggle,
-			(left - 17 * px).max(0),
-			top + px / 2,
-			8 * px,
-			2 * px,
-		)?;
-		place(pdf.print, left - 8 * px, top + px / 2, 7 * px, 2 * px)?;
-		place(pdf.close, left, top + px / 2, 7 * px, 2 * px)?;
+		pdf.place_actions(area.right)?;
 		// 初期化中なら WebView2 の生成通知側が最新の寸法を取り直す
 		if let Some(controller) = pdf.controller.get() {
 			pdf.position(controller, area).map_err(io::Error::other)?;
@@ -207,6 +237,113 @@ impl Dialog {
 }
 
 impl Browser {
+	//------------------------------------------------------------------------------
+	/** UI スレッドで標準印刷ボタンから開いたプレビューも検出し、開閉時だけ独自ボタンを切り替えます */
+	//------------------------------------------------------------------------------
+	fn sync_preview(&self) {
+		//------------------------------------------------------------------------------
+		/** 表示中の描画面を data の件数に加え、閲覧面と印刷面が揃ったら列挙を終えます */
+		//------------------------------------------------------------------------------
+		unsafe extern "system" fn count_renderers(child: sys::HWND, data: isize) -> i32 {
+			let mut name = [0u16; 64];
+			// SAFETY: 同期列挙中の子のクラス名を配列長以内で取得し、呼出元の件数だけを更新する
+			unsafe {
+				let n = wm::GetClassNameW(child, name.as_mut_ptr(), name.len() as i32);
+				if name[..n as usize]
+					.iter()
+					.copied()
+					.eq("Chrome_RenderWidgetHostHWND".encode_utf16())
+					&& wm::GetWindowLongW(child, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE != 0
+				{
+					let count = &mut *(data as *mut u32);
+					*count += 1;
+					return i32::from(*count < 2);
+				}
+			}
+			1
+		}
+
+		// WebView2 の標準印刷 UI は元の閲覧面を残し、別の描画面を重ねる
+		let mut count = 0u32;
+		// SAFETY: 列挙は同期的で、件数と親子ウィンドウは UI スレッドの処理中有効
+		unsafe {
+			if self.editing.get()
+				|| self.controller.get().is_none()
+				|| wm::IsIconic(self.frame.handle) != 0
+			{
+				return;
+			}
+			wm::EnumChildWindows(
+				self.frame.handle,
+				Some(count_renderers),
+				(&raw mut count) as isize,
+			);
+			let preview = count >= 2;
+			if self.preview.replace(preview) != preview {
+				let mode = if preview { wm::SW_HIDE } else { wm::SW_SHOWNA };
+				for button in [self.toggle, self.split, self.copy] {
+					wm::ShowWindow(button, mode);
+				}
+			}
+		}
+	}
+
+	//------------------------------------------------------------------------------
+	/** WebView2 の検索ボタンの左に配置します。狭いときは中央の操作を避けて左側を使います */
+	//------------------------------------------------------------------------------
+	fn place_actions(&self, width: i32) -> io::Result<()> {
+		// SAFETY: フレームの生存中に WebView2 と同じウィンドウの DPI を読み取る
+		let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(self.frame.handle) }
+			.clamp(96, 768) as i32;
+		let scale = |n: i32| (n * dpi + 48) / 96;
+		let px = self.frame.px.max(12);
+		let editing = self.editing.get();
+		let (left, top, step, size) = if editing {
+			((width - 6 * px).max(0), px / 2, 3 * px, 2 * px)
+		} else {
+			// 右端の検索・印刷等に 248、中央のページ操作に左右各 144 の論理画素を残す
+			let right_slot = width - scale(350);
+			let left = if right_slot >= width / 2 + scale(144) {
+				right_slot
+			} else {
+				scale(48)
+			};
+			(left, scale(6), scale(34), scale(28))
+		};
+		place(self.status, px, 0, (width - 8 * px).max(1), 3 * px)?;
+		for (i, h) in [self.toggle, self.split, self.copy].into_iter().enumerate() {
+			// SAFETY: 親内の前後関係だけを更新し、WebView2 のキーボードフォーカスは奪わない
+			check(unsafe {
+				wm::SetWindowPos(
+					h,
+					wm::HWND_TOP,
+					left + step * i as i32,
+					top,
+					size,
+					size,
+					wm::SWP_NOACTIVATE,
+				)
+			})?;
+		}
+		Ok(())
+	}
+
+	//------------------------------------------------------------------------------
+	/** 閲覧時の通知はタイトルに添え、編集時は既存の編集欄に表示します */
+	//------------------------------------------------------------------------------
+	fn notice(&self, message: &str) {
+		let title = if self.editing.get() {
+			self.title.clone()
+		} else {
+			format!("{message} — {}", self.title)
+		};
+		// SAFETY: 同じスレッドの親と状態欄に同期呼び出し中だけ文字列を貸す
+		unsafe {
+			wm::SetWindowTextW(self.frame.handle, wide(&title).as_ptr());
+			wm::SetWindowTextW(self.status, wide(message).as_ptr());
+		}
+	}
+
 	//------------------------------------------------------------------------------
 	/** UI スレッドで原本に `-edited` を付けた別名を提案します。取消では `None`、選択に失敗するとエラーを返し、ファイルを作成しません */
 	//------------------------------------------------------------------------------
@@ -221,10 +358,7 @@ impl Browser {
 	/** 親の UI スレッドで操作失敗を状態欄に通知します。既に反映された編集操作は取り消しません */
 	//------------------------------------------------------------------------------
 	fn edit_error(&self) {
-		// SAFETY: 状態欄と同じ UI スレッドで終端付きの文言を同期中だけ渡す
-		unsafe {
-			wm::SetWindowTextW(self.status, wide(self.labels.pdf_write_error).as_ptr());
-		}
+		self.notice(self.labels.pdf_write_error);
 	}
 
 	//------------------------------------------------------------------------------
@@ -236,16 +370,39 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで原本の読込状況を反映し、編集時は印刷を無効にして編集用の状態欄を保ちます */
+	/** UI スレッドで原本の読込状況を反映し、編集時は分割を無効にして編集用の状態欄を保ちます */
 	//------------------------------------------------------------------------------
 	fn refresh(&self) {
 		let editing = self.editing.get();
 		// SAFETY: 親と同じスレッドのボタンへ有効状態だけを渡し、編集状態を参照しない
 		unsafe {
+			wm::ShowWindow(
+				self.copy,
+				if editing || self.preview.get() {
+					wm::SW_HIDE
+				} else {
+					wm::SW_SHOWNA
+				},
+			);
 			kb::EnableWindow(
-				self.print,
+				self.copy,
 				i32::from(!editing && self.loaded.get() == Some(true)),
 			);
+			kb::EnableWindow(
+				self.split,
+				i32::from(!editing && self.loaded.get() == Some(true)),
+			);
+		}
+		// SAFETY: 閲覧時は WebView2 に全領域を渡し、独自の操作行を作らない
+		unsafe {
+			wm::ShowWindow(
+				self.status,
+				if editing { wm::SW_SHOWNA } else { wm::SW_HIDE },
+			);
+			wm::SetWindowTextW(self.frame.handle, wide(&self.title).as_ptr());
+		}
+		if let Ok(area) = self.viewport() {
+			let _ = self.place_actions(area.right);
 		}
 		// 編集中の表示は保存やプレビューの進捗に使う
 		if editing {
@@ -264,13 +421,48 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
+	/** UI スレッドで PDF にフォーカスを戻し、標準の選択コピーを依頼します。未選択時は既存の内容を保持します */
+	//------------------------------------------------------------------------------
+	fn copy_selection(self: &Rc<Self>) {
+		if self.editing.get() || self.preview.get() || self.loaded.get() != Some(true) {
+			return;
+		}
+		let Some(controller) = self.controller.get() else {
+			return;
+		};
+		let weak = Rc::downgrade(self);
+		let done =
+			web::CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _| {
+				if result.is_err()
+					&& let Some(owner) = weak.upgrade()
+				{
+					owner.notice(COPY_FAILED);
+				}
+				Ok(())
+			}));
+		// SAFETY: 所有 STA で生存中の閲覧面に固定コマンドのみを送り、完了通知には弱参照だけを残す
+		let result = unsafe {
+			controller.MoveFocus(edge::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+				.and_then(|()| controller.CoreWebView2())
+				.and_then(|view| view.CallDevToolsProtocolMethod(
+					&HSTRING::from("Input.dispatchKeyEvent"),
+					&HSTRING::from(r#"{"type":"rawKeyDown","commands":["Copy"],"key":"c","code":"KeyC","windowsVirtualKeyCode":67,"modifiers":2}"#),
+					&done))
+		};
+		if result.is_err() {
+			self.notice(COPY_FAILED);
+		}
+	}
+
+	//------------------------------------------------------------------------------
 	/** WebView2 の印刷画面を開きます。確定までは送信せず、失敗時も閲覧を継続します */
 	//------------------------------------------------------------------------------
 	fn print(&self) {
 		// SAFETY: 作成した STA 内で有効なコントローラーだけを使い、エラー表示は同期中にコピーされる
 		unsafe {
 			// 読込完了前や編集中の印刷を避け、受付失敗時だけ状態欄で案内する
-			if kb::IsWindowEnabled(self.print) != 0
+			if !self.editing.get()
+				&& self.loaded.get() == Some(true)
 				&& let Some(controller) = self.controller.get()
 				&& controller
 					.CoreWebView2()
@@ -278,7 +470,7 @@ impl Browser {
 					.and_then(|view| view.ShowPrintUI(edge::COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER))
 					.is_err()
 			{
-				wm::SetWindowTextW(self.status, wide(self.labels.viewer_print_failed).as_ptr());
+				self.notice(self.labels.viewer_print_failed);
 			}
 		}
 	}
@@ -307,18 +499,17 @@ impl Browser {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで親の下端に操作欄を確保し、本文の矩形を画素単位で返します。照会失敗時は配置を変えません */
+	/** UI スレッドで標準のタイトルバーを除く本文の矩形を画素単位で返します。照会失敗時は配置を変えません */
 	//------------------------------------------------------------------------------
 	fn viewport(&self) -> io::Result<RECT> {
 		let mut area = sys::RECT::default();
 		// SAFETY: 同一スレッドで有効な親の寸法を書き込み可能な領域に取得する
 		check(unsafe { wm::GetClientRect(self.frame.handle, &mut area) })?;
-		let px = self.frame.px.max(12);
 		Ok(RECT {
 			left: 0,
 			top: 0,
 			right: area.right.max(1),
-			bottom: (area.bottom - 3 * px).max(1),
+			bottom: area.bottom.max(1),
 		})
 	}
 
@@ -521,16 +712,23 @@ fn create(
 		SS_CENTERIMAGE | SS_NOPREFIX | SS_PATHELLIPSIS,
 		STATUS,
 	)?;
-	let print = frame::child(
+	let copy = frame::child(
 		&frame,
 		w!("BUTTON"),
-		t.viewer_print,
-		wm::WS_TABSTOP | wm::WS_DISABLED,
-		PRINT,
+		t.capture_copy,
+		wm::WS_TABSTOP | wm::WS_DISABLED | wm::BS_ICON as u32,
+		COPY,
 	)?;
-	let close = frame::child(&frame, w!("BUTTON"), t.viewer_close, wm::WS_TABSTOP, CLOSE)?;
-	// SAFETY: 作成直後の親だけにサイズ変更枠を追加する
+	let split = frame::child(
+		&frame,
+		w!("BUTTON"),
+		"安全分割…",
+		wm::WS_TABSTOP | wm::WS_DISABLED | wm::BS_ICON as u32,
+		SPLIT,
+	)?;
+	// SAFETY: 標準のタイトルバーとシステムメニューを残してサイズ変更を許可する
 	unsafe {
+		wm::ShowWindow(status, wm::SW_HIDE);
 		let style = wm::GetWindowLongW(owner, wm::GWL_STYLE) as u32
 			| wm::WS_THICKFRAME
 			| wm::WS_MAXIMIZEBOX
@@ -550,15 +748,33 @@ fn create(
 	let browser = Rc::new(Browser {
 		frame,
 		editing: Cell::new(false),
+		preview: Cell::new(false),
 		status,
-		print,
+		split,
+		copy,
+		title,
+		toggle: panel.toggle,
 		loaded: Cell::new(None),
-		close,
 		labels: t,
 		path,
 		controller: OnceCell::new(),
 	});
-	let mut dialog = Dialog { browser, panel };
+	let icons =
+		std::cell::RefCell::new(super::tools::pdf_icons([panel.toggle, split, copy], false)?);
+	let tips = super::tools::hints(
+		owner,
+		&[
+			(panel.toggle, t.pdf_edit),
+			(split, "安全分割…"),
+			(copy, t.capture_copy),
+		],
+	);
+	let mut dialog = Dialog {
+		browser,
+		panel,
+		icons,
+		tips,
+	};
 	dialog.arrange()?;
 	Ok(dialog)
 }
@@ -669,6 +885,11 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 	// 閲覧画面がなければ他の画面へ配送する
 	let Some(pdf) = &mut ui.pdf else { return false };
 	let owner = pdf.browser.frame.handle;
+	// 主画面の定期処理を止めず、閲覧中だけ印刷画面の開閉を追跡する
+	if msg.message == wm::WM_TIMER && msg.hwnd == ui.frame.handle {
+		pdf.browser.sync_preview();
+		return false;
+	}
 	// この親のサイズ変更だけを処理する
 	if msg.hwnd == owner && msg.message == frame::RESIZE {
 		// 次のサイズ通知で再配置できるためドラッグ中にエラー画面を出さない
@@ -691,10 +912,25 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 					pdf.browser.edit_error();
 				}
 			}
+			SPLIT if !pdf.browser.editing.get() && pdf.browser.loaded.get() == Some(true) => {
+				let browser = pdf.browser.clone();
+				let message = match split_dialog::show(ui, owner, browser.path.clone()) {
+					Ok(0) => return true,
+					Ok(n) => format!("安全分割　{n} 件を元のフォルダに保存しました。"),
+					Err(e) => format!("安全分割を停止しました。{e}"),
+				};
+				browser.notice(&message);
+				let _ = super::reconcile(ui, browser.path.parent(), None);
+			}
+			COPY => pdf.browser.copy_selection(),
 			PRINT => pdf.browser.print(),
 			_ => return false,
 		}
 		return true;
+	}
+	// 印刷画面の Esc や Ctrl+P を閲覧画面の終了や再印刷に使わない
+	if pdf.browser.preview.get() {
+		return false;
 	}
 	// IME の変換確定・取消は PDF の確定・終了に使わず、入力欄へ一度だけ配送する
 	if pdf.browser.editing.get() && pdf.panel.ime_key(msg) {
@@ -718,6 +954,20 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 			if can_close(ui) {
 				ui.pdf = None;
 			}
+		// 独自ボタンや親枠にフォーカスがあるときも、選択のある閲覧面へコピーを渡す
+		} else if !pdf.browser.editing.get()
+			&& msg.message == wm::WM_KEYDOWN
+			&& msg.wParam == usize::from(b'C')
+			&& control_pressed()
+			&& [
+				owner,
+				pdf.browser.toggle,
+				pdf.browser.split,
+				pdf.browser.copy,
+			]
+			.contains(&msg.hwnd)
+		{
+			pdf.browser.copy_selection();
 		// P 単独は入力欄へ残し、Ctrl と組み合わせたときだけ印刷する
 		} else if msg.wParam == usize::from(b'P') && control_pressed() {
 			pdf.browser.print();

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: clipboard.rs
  * - 概要: 編集画面の Unicode クリップボードを読み書きし、矩形選択の有無を伝えます
- * - バージョン: 01.00.01
+ * - バージョン: 01.02.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -287,4 +287,73 @@ pub(super) fn write(owner: HWND, text: &str, rect: bool) -> io::Result<()> {
 		clipboard.transfer(format, block)?;
 	}
 	Ok(())
+}
+
+//------------------------------------------------------------------------------
+/** コピー元がシェルで提供した実ファイルのパスだけを複製します。切り取りでも原本は削除しません */
+//------------------------------------------------------------------------------
+pub(super) fn files(owner: HWND) -> io::Result<Vec<std::path::PathBuf>> {
+	use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+	use windows_sys::Win32::{System::Ole::CF_HDROP, UI::Shell::DragQueryFileW};
+	let _guard = open(owner)?;
+	// SAFETY: 開いている期間内だけ HDROP を借用し、各パスは終端分を含めて確保する
+	unsafe {
+		if IsClipboardFormatAvailable(CF_HDROP as u32) == 0 {
+			return Ok(Vec::new());
+		}
+		let h = GetClipboardData(CF_HDROP as u32);
+		if h.is_null() {
+			return Err(io::Error::last_os_error());
+		}
+		let count = DragQueryFileW(h, u32::MAX, ptr::null_mut(), 0);
+		if !(1..=256).contains(&count) {
+			return Err(io::Error::other("添付は一度に256件までです。"));
+		}
+		let mut paths = Vec::new();
+		for i in 0..count {
+			let n = DragQueryFileW(h, i, ptr::null_mut(), 0);
+			if !(1..=32767).contains(&n) {
+				return Err(io::ErrorKind::InvalidData.into());
+			}
+			let mut buf = vec![0; n as usize + 1];
+			if DragQueryFileW(h, i, buf.as_mut_ptr(), n + 1) != n {
+				return Err(io::ErrorKind::InvalidData.into());
+			}
+			paths.push(OsString::from_wide(&buf[..n as usize]).into());
+		}
+		Ok(paths)
+	}
+}
+
+//------------------------------------------------------------------------------
+/** owner の貼り付け操作で画像形式があれば複製します。形式がなければ None、失敗時はロックを解除して返します */
+//------------------------------------------------------------------------------
+pub(super) fn dib(owner: HWND) -> io::Result<Option<Vec<u8>>> {
+	let _clipboard = open(owner)?;
+	let mut format = windows_sys::Win32::System::Ole::CF_DIB as u32;
+	// SAFETY: クリップボードを開いた状態で有効な確保範囲をロックし、解除前にコピーを終える
+	unsafe {
+		if IsClipboardFormatAvailable(format) == 0 {
+			format = RegisterClipboardFormatW(w!("PNG"));
+			if format == 0 || IsClipboardFormatAvailable(format) == 0 {
+				return Ok(None);
+			}
+		}
+		let data = GetClipboardData(format);
+		if data.is_null() {
+			return Err(io::Error::last_os_error());
+		}
+		let size = GlobalSize(data);
+		if !(40..=MAX_BYTES).contains(&size) {
+			return Err(io::Error::other("画像のサイズが範囲外です。"));
+		}
+		let source = GlobalLock(data);
+		if source.is_null() {
+			return Err(io::Error::last_os_error());
+		}
+		let _lock = Lock(data);
+		Ok(Some(
+			slice::from_raw_parts(source.cast::<u8>(), size).to_vec(),
+		))
+	}
 }

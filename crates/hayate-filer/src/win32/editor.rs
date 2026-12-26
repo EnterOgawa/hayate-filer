@@ -2,7 +2,7 @@
 /*!
  * - ファイル: editor.rs
  * - 概要: 選択したテキストを非同期で編集し、比較表示と検索操作を管理します
- * - バージョン: 01.15.01
+ * - バージョン: 01.29.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -49,11 +49,14 @@ mod grid;
 mod keywords;
 mod menu;
 mod model;
+pub(super) mod notes;
+mod print;
 mod queries;
 mod session;
 mod size;
 mod storage;
 mod symbols;
+
 mod window;
 
 pub(super) use storage::{Document, Revision};
@@ -112,6 +115,8 @@ pub(super) struct Editor {
 	results: Option<Results>,
 	/// 編集画面と子です
 	win: Window,
+	/// この編集画面だけに適用する印刷文字サイズの選択位置です
+	print_size: usize,
 	/// 一画面だけを複数の描画先と共有します
 	view: Rc<View>,
 	/// 操作を順に送る専用の通信路です
@@ -196,6 +201,7 @@ fn open_index(ui: &mut Screen, paths: Vec<PathBuf>) -> io::Result<usize> {
 	let mut e = Editor {
 		results: None,
 		win,
+		print_size: menu::DEFAULT_SIZE,
 		view: Rc::default(),
 		tx,
 		rx,
@@ -247,6 +253,9 @@ fn navigate(ui: &mut Screen, index: usize, path: PathBuf, row: usize) {
 //------------------------------------------------------------------------------
 fn idle(e: &Editor) -> bool {
 	// 本文の操作と書体設定の保存が両方終わるまで画面を保持する
+	if e.win.notes.as_ref().is_some_and(notes::Sidebar::busy) {
+		return false;
+	}
 	if e.pending == 0 && !e.win.font.is_saving() {
 		return true;
 	}
@@ -318,6 +327,8 @@ pub(super) fn poll(ui: &mut Screen) {
 	// 応答を持つ画面が複数あっても、タイマーの一巡で全画面を確認する
 	for index in 0..ui.editors.len() {
 		poll_one(ui, index);
+		notes::sidebar::tree::one::poll(ui, index);
+		notes::sidebar::poll(&mut ui.editors[index]);
 	}
 }
 
@@ -328,9 +339,11 @@ pub(super) fn poll_one(ui: &mut Screen, index: usize) {
 	let e = &mut ui.editors[index];
 	let mut folders = vec![];
 	let mut destination = None;
+	let mut attachments = Vec::new();
 	let mut last = None;
 	let mut reading = None;
 	let mut progress_changed = false;
+	let mut wrap_request = None;
 	// 受信箱が空か切断されるまで届いた応答だけを取り出し、UI を待たせない
 	loop {
 		let reply = match e.rx.try_recv() {
@@ -349,6 +362,11 @@ pub(super) fn poll_one(ui: &mut Screen, index: usize) {
 				break;
 			}
 		};
+		// 印刷ワーカーは確認に応じるまで同じ文書を保持する。完了応答は別に届く
+		if let Some(request) = reply.wrap_request {
+			wrap_request = Some(request);
+			break;
+		}
 		// 同じキューに届く最後の状態だけを表示し、完了応答だけで待機数を減らす
 		progress_changed = true;
 		reading = reply.reading;
@@ -393,6 +411,7 @@ pub(super) fn poll_one(ui: &mut Screen, index: usize) {
 		if let Some(folder) = reply.saved {
 			folders.push(folder);
 		}
+		attachments.extend(reply.attachment);
 		// 切り取りではクリップボードへの転送に成功してから本文を削除する
 		if let Some((s, rect, cut)) = reply.clip {
 			match clipboard::write(e.win.frame.handle, &s, rect) {
@@ -463,7 +482,11 @@ pub(super) fn poll_one(ui: &mut Screen, index: usize) {
 	if e.pending == 0
 		&& let Some((rows, cols)) = e.next_size.take()
 	{
-		e.send(Action::Size(rows, cols));
+		e.send(Action::Size(
+			rows,
+			cols,
+			grid::units(e.win.h(0), e.win.frame.px),
+		));
 	}
 	// 本文の表示更新と重ならない時点で書体変更後の行数を計算し直す
 	if e.pending == 0 {
@@ -473,9 +496,36 @@ pub(super) fn poll_one(ui: &mut Screen, index: usize) {
 			Err(err) => set(e.win.h(12), &err.to_string()),
 		}
 	}
+	// 編集画面の排他的な借用を終えてから印刷前の確認を開く
+	if let Some((points, answer)) = wrap_request {
+		let owner = e.win.frame.handle;
+		let labels = e.win.t;
+		let title = format!(
+			"{} ({} pt)",
+			labels.viewer_print.trim_end_matches('…'),
+			points
+		);
+		let result = workset_dialog::question_for(ui, owner, &title, labels.ed_print_wrap);
+		let _ = answer.send(result);
+	}
 	// 応答の反映を終えてから別の編集画面を開き得る移動を行う
 	if let Some((path, row)) = destination {
 		navigate(ui, index, path, row);
+	}
+	// 編集画面の追加で借用中の一覧が変わらないよう、応答回収後に開く
+	for (path, kind) in attachments {
+		use super::activate::Handler;
+		let result = match kind {
+			Handler::Html => super::html_editor::open(ui, path),
+			Handler::Markdown => super::markdown::open(ui, path),
+			Handler::Pdf => super::pdf_viewer::open(ui, path),
+			Handler::Media => super::media::open(ui, &path),
+			Handler::Archive => super::archive_dialog::open(ui, &path),
+			_ => open(ui, vec![path]),
+		};
+		if let Err(err) = result {
+			set(ui.editors[index].win.h(12), &err.to_string());
+		}
 	}
 	// 今回の保存先を順に照合し、表示中のファイル一覧にも反映する
 	for folder in folders {
@@ -508,6 +558,69 @@ pub(super) fn native_loop(ui: &Screen, msg: &wm::MSG) -> bool {
 }
 
 //------------------------------------------------------------------------------
+/** UI スレッドでノート本文宛てのドロップだけを消費します。ページ切替中や不正な入力では文書を変更しません */
+//------------------------------------------------------------------------------
+pub(super) fn drop_notes(
+	ui: &mut Screen,
+	h: HWND,
+	y: i32,
+	files: &super::drag_copy::Files,
+) -> bool {
+	let Some(e) = ui
+		.editors
+		.iter_mut()
+		.find(|e| e.win.notes.is_some() && e.win.h(0) == h)
+	else {
+		return false;
+	};
+	if e.pending != 0 || e.cutting || e.win.notes.as_ref().is_some_and(notes::Sidebar::busy) {
+		set(
+			e.win.h(12),
+			"処理中です。完了後にもう一度ドロップしてください。",
+		);
+		return true;
+	}
+	let Some((row, _)) = grid::point(h, (y as isize) << 16, false) else {
+		return true;
+	};
+	let Some(paths) = files.paths().filter(|paths| paths.len() <= 256) else {
+		set(
+			e.win.h(12),
+			"添付するファイルを選択してください（最大256件）。",
+		);
+		return true;
+	};
+	e.click = None;
+	focus(h, false);
+	e.send(Action::NoteDrop(row, paths));
+	true
+}
+
+//------------------------------------------------------------------------------
+/** UI スレッドでノート画像への二度目の押下だけを編集用の画素に変換します */
+//------------------------------------------------------------------------------
+pub(super) fn note_edit(ui: &mut Screen, msg: &wm::MSG) -> Option<(i32, i32, Vec<u8>)> {
+	let e = ui
+		.editors
+		.iter_mut()
+		.find(|e| e.win.notes.is_some() && e.win.h(0) == msg.hwnd && !e.cutting)?;
+	let pos = (msg.lParam as i16 as i32, (msg.lParam >> 16) as i16 as i32);
+	if msg.message != wm::WM_LBUTTONDBLCLK
+		&& !e
+			.click
+			.as_ref()
+			.is_some_and(|c| c.follows(msg.hwnd, msg.time, pos))
+	{
+		return None;
+	}
+	let (row, i) = grid::picture_at(msg.hwnd, msg.lParam)?;
+	let data = e.view.pictures.get(i)?.pixels();
+	e.click = None;
+	e.send(Action::Select(0, (row, 0), true));
+	Some(data)
+}
+
+//------------------------------------------------------------------------------
 /** 編集画面のキーをファイラー側へ渡さず、閉じる前に未保存の変更を確認します */
 //------------------------------------------------------------------------------
 pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
@@ -525,6 +638,9 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 	else {
 		return false;
 	};
+	if notes::table::input(ui, index, msg) || notes::sidebar::tree::input(ui, index, msg) {
+		return true;
+	}
 	let e = &mut ui.editors[index];
 	// 検索結果の操作を本文のショートカットとして解釈しない
 	if e.results.as_ref().is_some_and(|r| r.frame.handle == root) {
@@ -543,6 +659,9 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 		}
 	}
 	// ワーカーからの通知では該当する画面の進捗と完了結果だけを回収する
+	if notes::sidebar::input(e, msg) {
+		return true;
+	}
 	if msg.message == READY {
 		poll_one(ui, index);
 	// 閉じる要求では破棄の確認前に届いている変更を反映する
@@ -571,6 +690,24 @@ fn dispatch(msg: &wm::MSG) {
 
 impl Editor {
 	//------------------------------------------------------------------------------
+	/** ノート本文ではファイル、文字、画像の順に貼り付けます。取得失敗時は本文を変えません */
+	//------------------------------------------------------------------------------
+	fn paste(&self, shift: bool) -> io::Result<Action> {
+		let owner = self.win.frame.handle;
+		if self.win.notes.is_some() {
+			return notes::picture::Clip::read(owner)
+				.map(|clip| clip.action(shift || window::checked(self.win.h(28))));
+		}
+		match clipboard::read(owner) {
+			Ok((text, rect)) => Ok(Action::Insert(
+				text,
+				rect || shift || window::checked(self.win.h(28)),
+			)),
+			Err(err) => Err(err),
+		}
+	}
+
+	//------------------------------------------------------------------------------
 	/** この文書の入力を受け取る本体と補助画面を列挙します */
 	//------------------------------------------------------------------------------
 	fn frames(&self) -> impl Iterator<Item = HWND> {
@@ -592,10 +729,17 @@ impl Editor {
 	/** 操作を受信箱に送ります。切断時は画面を維持して失敗を表示します */
 	//------------------------------------------------------------------------------
 	fn send(&mut self, action: Action) {
+		if let Some(notes) = self.win.notes.as_mut() {
+			notes.activity(&action);
+		}
+
 		// 走査などに時間がかかる操作では完了を待たず開始を知らせる
-		if matches!(
+		if matches!(action, Action::Print(..)) {
+			set(self.win.h(12), self.win.t.viewer_printing);
+		} else if matches!(
 			action,
 			Action::Outline
+				| Action::NoteDrop(..)
 				| Action::Lookup(_)
 				| Action::Grep(..)
 				| Action::Save
@@ -618,7 +762,11 @@ impl Editor {
 	pub(super) fn resize(&mut self) {
 		match self.win.arrange() {
 			Ok(size) if self.pending > 0 => self.next_size = Some(size),
-			Ok((r, c)) => self.send(Action::Size(r, c)),
+			Ok((r, c)) => self.send(Action::Size(
+				r,
+				c,
+				grid::units(self.win.h(0), self.win.frame.px),
+			)),
 			Err(e) => set(self.win.h(12), &e.to_string()),
 		}
 	}
@@ -776,6 +924,21 @@ impl Editor {
 				choice(self.win.h(16)),
 			),
 			7 => Action::Save,
+			menu::PRINT => {
+				// ダイアログの取消では要求を送らず、編集中の表示と履歴を保つ
+				match print::Printer::choose(self.win.frame.handle) {
+					Ok(Some(printer)) => Action::Print(printer, menu::POINTS[self.print_size]),
+					Ok(None) => return,
+					Err(err) => {
+						return set(self.win.h(12), &format!("{} ({err})", self.win.t.ed_bad));
+					}
+				}
+			}
+			id if (menu::SIZE_BASE..menu::SIZE_BASE + menu::POINTS.len()).contains(&id) => {
+				self.print_size = id - menu::SIZE_BASE;
+				menu::print_size(self.win.frame.handle, self.print_size);
+				return;
+			}
 			9 => return self.win.prompt(8),
 			10 => Action::Outline,
 			37 => Action::MatchPair,
@@ -807,8 +970,8 @@ impl Editor {
 				self.cutting = id == 33;
 				Action::Copy(self.cutting)
 			}
-			34 => match clipboard::read(self.win.frame.handle) {
-				Ok((s, rect)) => Action::Insert(s, rect || window::checked(self.win.h(28))),
+			34 => match self.paste(false) {
+				Ok(action) => action,
 				Err(e) => return set(self.win.h(12), &e.to_string()),
 			},
 			35 => Action::All,
@@ -867,17 +1030,15 @@ impl Editor {
 				0x48 => self.win.prompt(3),
 				0x47 => self.win.prompt(8),
 				0x53 => self.command(7),
+				0x50 => self.command(menu::PRINT),
 				0x4f => self.command(10),
-				0x41 if grid => self.send(Action::All),
+				kb::VK_A if !key.alt && !key.shift => self.command(35),
 				0x43 | 0x58 if grid => {
 					self.cutting = key.code == 0x58;
 					self.send(Action::Copy(self.cutting));
 				}
-				0x56 if grid => match clipboard::read(self.win.frame.handle) {
-					Ok((s, rect)) => self.send(Action::Insert(
-						s,
-						rect || key.shift || window::checked(self.win.h(28)),
-					)),
+				0x56 if grid => match self.paste(key.shift) {
+					Ok(action) => self.send(action),
 					Err(e) => set(self.win.h(12), &e.to_string()),
 				},
 				0x5a | 0x59 if grid => self.send(Action::History(key.code == 0x59)),
@@ -988,10 +1149,8 @@ impl Editor {
 				self.cutting = msg.message == wm::WM_CUT;
 				self.send(Action::Copy(self.cutting));
 			}
-			wm::WM_PASTE if pane.is_some() => match clipboard::read(self.win.frame.handle) {
-				Ok((s, rect)) => {
-					self.send(Action::Insert(s, rect || window::checked(self.win.h(28))))
-				}
+			wm::WM_PASTE if pane.is_some() => match self.paste(false) {
+				Ok(action) => self.send(action),
 				Err(e) => set(self.win.h(12), &e.to_string()),
 			},
 			grid::SCROLL => self.send(Action::Scroll(msg.wParam != 0, msg.lParam as usize)),
@@ -1021,6 +1180,13 @@ impl Editor {
 							time: msg.time,
 							double: repeat,
 						});
+					}
+					if self.win.notes.is_some()
+						&& let Some((row, _)) = grid::picture_at(msg.hwnd, msg.lParam)
+					{
+						self.drag = None;
+						self.send(Action::Select(side, (row, 0), true));
+						return false;
 					}
 					// 同じ場所の連続押下では通常のドラッグを始めず、単語か行を選ぶ
 					if repeat && let Some(p) = grid::point(msg.hwnd, msg.lParam, true) {

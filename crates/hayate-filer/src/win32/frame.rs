@@ -2,7 +2,7 @@
 /*!
  * - ファイル: frame.rs
  * - 概要: 画面の生成と Win32 資源の寿命を管理します
- * - バージョン: 01.42.01
+ * - バージョン: 01.43.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: Windows 版の基本表示用。
  */
 //------------------------------------------------------------------------------
 
@@ -722,7 +724,7 @@ unsafe extern "system" fn procedure(
 		wm::WM_COMMAND => COMMAND,
 		// ツリーの選択位置は配送後に再取得する
 		wm::WM_NOTIFY
-			if matches!(word, super::options::TREE | super::favorite_dialog::TREE)
+			if matches!(word, super::options::TREE | super::favorite_dialog::TREE | super::editor::notes::TREE)
 				&& param != 0
 				// SAFETY: ツリーの同期通知中だけ、非 NULL の通知構造体の先頭にある NMHDR を読む
 				&& unsafe { (*(param as *const cc::NMHDR)).code } == cc::TVN_SELCHANGEDW =>

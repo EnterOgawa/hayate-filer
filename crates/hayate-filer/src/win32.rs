@@ -2,7 +2,7 @@
 /*!
  * - ファイル: win32.rs
  * - 概要: 共有ツリーと各ペインの表示要求を UI スレッドで調停します
- * - バージョン: 01.77.00
+ * - バージョン: 01.82.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: Windows 版の基本表示用。
  */
 //------------------------------------------------------------------------------
 
@@ -46,6 +48,7 @@ mod html_editor;
 mod keys;
 mod markdown;
 mod media;
+pub(super) mod one_bridge;
 mod operation_history;
 mod pdf_pages;
 mod pdf_pages_dialog;
@@ -280,7 +283,7 @@ struct Screen {
 	can_save: bool,
 	/// 配置変更と配色切替のアイコンボタン群
 	tools: Vec<HWND>,
-	/// ツールバンドが所有するバスケットのヒントです
+	/// ツールバンドが所有するバスケットとノートのヒントです
 	basket_hint: HWND,
 	/// ツールバンドが所有する Base64 の文字ボタン
 	base64: HWND,
@@ -417,6 +420,8 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// 起動スレッドで読み取った表示設定です
 pub(super) struct Initial {
+	/// 起動時に前回の Notes を開きます
+	pub notes: bool,
 	/// アプリケーション全体の初期配色です
 	pub dark: bool,
 	/// 起動時の ZIP 設定。読取失敗時は未指定です
@@ -506,6 +511,7 @@ pub(super) fn run(
 		font,
 	)?);
 	let Initial {
+		notes: open_notes,
 		dark: _,
 		zip,
 		size,
@@ -533,6 +539,7 @@ pub(super) fn run(
 	// 転送処理の完了を待たずにファイルや端末を開く。専用 STA は必要になった時点で生成する
 	let mut opening = file_job::Jobs::new(ui.frame.handle);
 	let mut hex_editor = None;
+	let mut notes = None;
 	let mut basket = None;
 	let mut backup = backup::Task::default();
 	let mut viewer = None;
@@ -608,7 +615,14 @@ pub(super) fn run(
 		);
 		SetFocus(ui.panes[ui.active].list);
 	}
-	let mut updates = updates::Session::start();
+	if open_notes {
+		editor::notes::open(&mut notes, &ui, true)?;
+	}
+	let mut updates = if open_notes {
+		updates::Session::default()
+	} else {
+		updates::Session::start()
+	};
 	let mut installer = None;
 	let mut captures = capture::Session::register(&mut ui)?;
 	let mut msg = wm::MSG::default();
@@ -627,6 +641,9 @@ pub(super) fn run(
 		// 既に受信した終了要求に対して新たな作業を開始しない
 		if result == 0 {
 			// 閉じる操作では編集中の双方を維持できるよう、破棄前に確認する
+			if msg.wParam == 0 && editor::notes::busy(&notes, &ui) {
+				continue;
+			}
 			if msg.wParam == 0 && !begin_close(&mut ui, &mut jobs, &mut hex_editor) {
 				installer = None;
 				continue;
@@ -677,7 +694,8 @@ pub(super) fn run(
 			continue;
 		}
 		// 補助画面の入力を主画面のコマンドと区別する
-		if sync_set::input(&mut ui, &msg)
+		if editor::notes::input(&mut notes, &msg)
+			|| sync_set::input(&mut ui, &msg)
 			|| archive_dialog::input(&mut ui, &mut jobs, &msg, closing)
 			|| markdown::input(&mut ui, &msg, closing)
 			|| html_editor::input(&mut ui, &msg)
@@ -710,6 +728,9 @@ pub(super) fn run(
 			_ if !closing && let Some(id) = toolbox::action(&ui, &msg) => {
 				if msg.message == frame::COMMAND || msg.lParam & (1 << 30) == 0 {
 					let result = match id {
+						toolbox::NOTES | toolbox::OPEN_NOTES => {
+							editor::notes::open(&mut notes, &ui, id == toolbox::OPEN_NOTES)
+						}
 						toolbox::BASKET | toolbox::ADD => {
 							basket::open(&mut basket, &mut ui, id == toolbox::ADD)
 						}
@@ -936,9 +957,11 @@ pub(super) fn run(
 				jobs.poll(&mut ui)?;
 				// 終了中は監視通知からの再列挙を抑える
 				if !closing {
-					live.poll(&mut ui, jobs.busy())?;
+					let defer = jobs.defer_listing(&mut live);
+					live.poll(&mut ui, defer)?;
 				}
 				editor::poll(&mut ui);
+				editor::notes::poll(&mut notes, &mut ui);
 				hash::poll(&mut ui.hash);
 				// 転送・削除の確認を処理し、変更されたローカル側を更新する
 				if let Some(folder) = ftp::poll(&mut ui) {

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: sync_set.rs
  * - 概要: 手動の同期セットを管理し、差分の確認後に一方向で反映します
- * - バージョン: 01.10.01
+ * - バージョン: 01.11.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -457,7 +457,7 @@ fn compare(
 //------------------------------------------------------------------------------
 /** フォルダー選択を開き、キャンセル時は元の入力を変更しません */
 //------------------------------------------------------------------------------
-fn browse(owner: HWND, caption: &str) -> Option<OsString> {
+pub(super) fn browse(owner: HWND, caption: &str) -> Option<OsString> {
 	let title = wide(caption);
 	let mut display = [0u16; 260];
 	let info = Shell::BROWSEINFOW {

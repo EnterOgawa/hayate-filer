@@ -2,7 +2,7 @@
 /*!
  * - ファイル: archive.rs
  * - 概要: 書庫の作成、一覧、選択コピー、展開を形式に応じて振り分けます
- * - バージョン: 01.10.01
+ * - バージョン: 01.11.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -183,7 +183,6 @@ pub(super) struct Member {
 	/// 一覧を読み取った書庫全体の SHA-256 値
 	fingerprint: [u8; 32],
 }
-
 
 // 暗黙の親フォルダを含む一覧の項目数の上限。全形式で共用する
 const ITEM_LIMIT: usize = 100_000;

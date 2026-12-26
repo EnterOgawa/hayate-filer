@@ -2,7 +2,7 @@
 /*!
  * - ファイル: pdf_pages.rs
  * - 概要: PDF のページを指定区間ごとに分割し、複数の PDF を選択順に結合します
- * - バージョン: 01.00.01
+ * - バージョン: 01.01.00
  * - 作成日: 2026/12/22
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -32,7 +32,7 @@ use lopdf::{Document, LoadOptions, Object, ObjectId, dictionary};
 use windows_sys::Win32::Storage::FileSystem::MoveFileW;
 
 // 入力を順次解放しても結合結果は保持するため、一回の操作で読む総量を制限する
-const MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
+pub(super) const MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 
 //------------------------------------------------------------------------------
 /**
@@ -98,7 +98,7 @@ pub(super) fn run(paths: &[PathBuf], ranges: &str) -> io::Result<Vec<PathBuf>> {
  * 空区間、逆順、範囲外、数値不正では途中結果を返しません
  */
 //------------------------------------------------------------------------------
-fn intervals(text: &str, count: usize) -> io::Result<Vec<Range<usize>>> {
+pub(super) fn intervals(text: &str, count: usize) -> io::Result<Vec<Range<usize>>> {
 	// 空白だけの場合も全ページの個別保存として扱う
 	if text.trim().is_empty() {
 		return Ok((0..count).map(|index| index..index + 1).collect());
@@ -164,6 +164,17 @@ fn protected() -> io::Error {
  */
 //------------------------------------------------------------------------------
 fn load(path: &Path, remaining: &mut u64) -> io::Result<(Document, Vec<ObjectId>)> {
+	let (_, doc, pages) = snapshot(path, remaining)?;
+	Ok((doc, pages))
+}
+
+//------------------------------------------------------------------------------
+/** 上限内で一度だけ原本を読み込み、検証したバイト列と文書、ページ順を返します */
+//------------------------------------------------------------------------------
+pub(super) fn snapshot(
+	path: &Path,
+	remaining: &mut u64,
+) -> io::Result<(Vec<u8>, Document, Vec<ObjectId>)> {
 	let mut bytes = Vec::new();
 	File::open(path)?
 		.take(*remaining + 1)
@@ -182,7 +193,7 @@ fn load(path: &Path, remaining: &mut u64) -> io::Result<(Document, Vec<ObjectId>
 		},
 	)
 	.map_err(invalid)?;
-	drop(bytes);
+
 	// 空パスワードで読み込めた場合も暗号化されていた原本を除外する
 	if doc.was_encrypted()
 		|| doc.trailer.has(b"Encrypt")
@@ -196,7 +207,7 @@ fn load(path: &Path, remaining: &mut u64) -> io::Result<(Document, Vec<ObjectId>
 		return Err(protected());
 	}
 	let pages = page_ids(&doc).map_err(invalid)?;
-	Ok((doc, pages))
+	Ok((bytes, doc, pages))
 }
 
 //------------------------------------------------------------------------------
@@ -412,6 +423,38 @@ impl Output {
 		}
 		result
 	}
+}
+
+//------------------------------------------------------------------------------
+/** 圧縮済み RGB 画像一枚と用紙寸法だけで文書を新規作成します。保存失敗時も既存ファイルを保ちます */
+//------------------------------------------------------------------------------
+pub(super) fn save_image(
+	source: &Path,
+	suffix: &str,
+	[w, h]: [usize; 2],
+	dpi: u32,
+	rgb: Vec<u8>,
+) -> io::Result<PathBuf> {
+	let mut out = Output::new();
+	let image = out.doc.add_object(lopdf::Stream::new(
+		dictionary! {
+		"Type"=>"XObject","Subtype"=>"Image","Width"=>w as i64,"Height"=>h as i64,
+		"BitsPerComponent"=>8,"ColorSpace"=>"DeviceRGB","Filter"=>"FlateDecode"
+		},
+		rgb,
+	));
+	let [x, y] = [w, h].map(|n| n as f32 * 72.0 / dpi as f32);
+	let command = format!("q {x:.5} 0 0 {y:.5} 0 0 cm /Im Do Q");
+	let contents = out
+		.doc
+		.add_object(lopdf::Stream::new(dictionary! {}, command.into_bytes()));
+	let page = out.doc.add_object(dictionary! {
+	"Type"=>"Page","Parent"=>out.root,"Contents"=>contents,
+	"MediaBox"=>vec![0.into(),0.into(),x.into(),y.into()],
+	"Resources"=>dictionary!{"XObject"=>dictionary!{"Im"=>image}}
+	});
+	out.kids.push(page.into());
+	out.save(source, suffix)
 }
 
 //------------------------------------------------------------------------------

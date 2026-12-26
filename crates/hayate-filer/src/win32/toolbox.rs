@@ -2,7 +2,7 @@
 /*!
  * - ファイル: toolbox.rs
  * - 概要: 一覧のツールメニューとキー操作の実行条件を共有します
- * - バージョン: 01.04.01
+ * - バージョン: 01.06.00
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -23,6 +23,8 @@ use super::{Screen, frame, keys, operation_history, rename, status};
 use std::io;
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
+pub(super) const NOTES: usize = 6112;
+pub(super) const OPEN_NOTES: usize = 6113;
 pub(super) const BASKET: usize = 6100;
 pub(super) const ADD: usize = 6101;
 pub(super) const BACK: usize = 6102;
@@ -40,7 +42,7 @@ pub(super) const SECURE_EXPORT: usize = 6111;
 pub(super) fn items(
 	t: &crate::language::Labels,
 	bindings: super::Bindings,
-) -> [(usize, &'static str, &'static str); 13] {
+) -> [(usize, &'static str, &'static str); 14] {
 	// 既存の割り当てが優先される場合、実行できないキーを表示しない
 	let hint = |code, suffix| {
 		let key = crate::shortcuts::Key {
@@ -56,6 +58,7 @@ pub(super) fn items(
 		}
 	};
 	[
+		(NOTES, "Hayate Notes", "…"),
 		(BASKET, t.basket_title, "…"),
 		(ADD, t.tool_add, "\tShift+→"),
 		(0, "", ""),
@@ -104,6 +107,9 @@ pub(super) fn sync_history(ui: &Screen, previous: &mut Option<(wm::HMENU, [bool;
 //------------------------------------------------------------------------------
 pub(super) fn action(ui: &Screen, msg: &wm::MSG) -> Option<usize> {
 	if msg.message == frame::COMMAND && msg.hwnd == ui.frame.handle {
+		if msg.wParam == OPEN_NOTES {
+			return Some(OPEN_NOTES);
+		}
 		return items(ui.layout.language.labels(), ui.bindings)
 			.iter()
 			.any(|&(id, _, _)| id != 0 && id == msg.wParam)

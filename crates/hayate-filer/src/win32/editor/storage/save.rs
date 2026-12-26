@@ -2,7 +2,7 @@
 /*!
  * - ファイル: save.rs
  * - 概要: 保存対象を識別し、作業ファイルの検証後に原本と置換します
- * - バージョン: 01.01.02
+ * - バージョン: 01.02.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -45,38 +45,70 @@ pub(super) struct Stamp {
 	readonly: bool,
 }
 
+//------------------------------------------------------------------------------
+/** Windows のクラウド同期用タグ群だけを許可し、リンクとジャンクションを除外します */
+//------------------------------------------------------------------------------
+fn cloud_tag(tag: u32) -> bool {
+	tag & !0xf000 == windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_CLOUD
+}
+
 impl Stamp {
 	//------------------------------------------------------------------------------
 	/** 開いたハンドル自体を調べ、通常ファイル以外や属性取得失敗なら対象を確定しません */
 	//------------------------------------------------------------------------------
 	fn read(file: &File) -> io::Result<Self> {
+		Self::inspect(file).map(|(stamp, _)| stamp)
+	}
+
+	//------------------------------------------------------------------------------
+	/** 識別情報と同期属性を返します。再解析タグが未知または取得不能なら拒否します */
+	//------------------------------------------------------------------------------
+	fn inspect(file: &File) -> io::Result<(Self, bool)> {
 		let mut info = win::BY_HANDLE_FILE_INFORMATION::default();
 		// SAFETY: 有効な同期ハンドルと、呼び出し中に OS が初期化できる専用の出力領域を渡す
 		if unsafe { win::GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
 			return Err(io::Error::last_os_error());
 		}
 		// 最終要素の差し替えで別ファイルを指すリンクやデバイスを編集しない
-		if info.dwFileAttributes
-			& (win::FILE_ATTRIBUTE_REPARSE_POINT
-				| win::FILE_ATTRIBUTE_DEVICE
-				| win::FILE_ATTRIBUTE_DIRECTORY)
-			!= 0
+		if info.dwFileAttributes & (win::FILE_ATTRIBUTE_DEVICE | win::FILE_ATTRIBUTE_DIRECTORY) != 0
 		{
 			return Err(io::ErrorKind::InvalidInput.into());
 		}
-		Ok(Self {
-			id: [
-				info.dwVolumeSerialNumber,
-				info.nFileIndexHigh,
-				info.nFileIndexLow,
-			],
-			size: [info.nFileSizeHigh, info.nFileSizeLow],
-			modified: [
-				info.ftLastWriteTime.dwHighDateTime,
-				info.ftLastWriteTime.dwLowDateTime,
-			],
-			readonly: info.dwFileAttributes & win::FILE_ATTRIBUTE_READONLY != 0,
-		})
+		let cloud = info.dwFileAttributes & win::FILE_ATTRIBUTE_REPARSE_POINT != 0;
+		if cloud {
+			let mut tag = win::FILE_ATTRIBUTE_TAG_INFO::default();
+			// SAFETY: 開いたファイルのタグ情報を対応する型とサイズの出力領域で受け取る
+			if unsafe {
+				win::GetFileInformationByHandleEx(
+					file.as_raw_handle(),
+					win::FileAttributeTagInfo,
+					(&raw mut tag).cast(),
+					size_of::<win::FILE_ATTRIBUTE_TAG_INFO>() as u32,
+				)
+			} == 0
+			{
+				return Err(io::Error::last_os_error());
+			}
+			if !cloud_tag(tag.ReparseTag) {
+				return Err(io::ErrorKind::InvalidInput.into());
+			}
+		}
+		Ok((
+			Self {
+				id: [
+					info.dwVolumeSerialNumber,
+					info.nFileIndexHigh,
+					info.nFileIndexLow,
+				],
+				size: [info.nFileSizeHigh, info.nFileSizeLow],
+				modified: [
+					info.ftLastWriteTime.dwHighDateTime,
+					info.ftLastWriteTime.dwLowDateTime,
+				],
+				readonly: info.dwFileAttributes & win::FILE_ATTRIBUTE_READONLY != 0,
+			},
+			cloud,
+		))
 	}
 
 	//------------------------------------------------------------------------------
@@ -88,7 +120,18 @@ impl Stamp {
 			.share_mode(win::FILE_SHARE_READ | win::FILE_SHARE_DELETE)
 			.custom_flags(win::FILE_FLAG_OPEN_REPARSE_POINT)
 			.open(path)?;
-		let stamp = Self::read(&file)?;
+		let (stamp, cloud) = Self::inspect(&file)?;
+		if cloud {
+			drop(file);
+			let hydrated = File::options()
+				.read(true)
+				.share_mode(win::FILE_SHARE_READ | win::FILE_SHARE_DELETE)
+				.open(path)?;
+			if Self::read(&hydrated)? != stamp {
+				return Err(io::ErrorKind::InvalidData.into());
+			}
+			return Ok((hydrated, stamp));
+		}
 		Ok((file, stamp))
 	}
 

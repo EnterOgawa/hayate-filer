@@ -2,7 +2,7 @@
 /*!
  * - ファイル: grid.rs
  * - 概要: 行番号とルーラーを備えたテキスト表示面を描画します
- * - バージョン: 01.09.02
+ * - バージョン: 01.14.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -383,7 +383,7 @@ fn visible(h: HWND, (dy, dx): (i32, i32)) -> Point {
 //------------------------------------------------------------------------------
 /** 子 h が借用するフォントの行高と半角幅を実測し、失敗時は文字高 px から正の寸法を返します */
 //------------------------------------------------------------------------------
-fn units(h: HWND, px: i32) -> (i32, i32) {
+pub(super) fn units(h: HWND, px: i32) -> (i32, i32) {
 	// SAFETY: 本文の所有スレッド内でのみ参照し、書体を切り替える前に計測を終える
 	let handle = unsafe { wm::SendMessageW(h, wm::WM_GETFONT, 0, 0) } as g::HFONT;
 	font::metrics(handle).unwrap_or((px.max(1), (px / 2 + 1).max(1)))
@@ -416,10 +416,59 @@ pub(super) fn point(h: HWND, lp: isize, cell: bool) -> Option<Point> {
 	let y = (lp >> 16) as i16 as i32;
 	let (dy, dx) = p.unit;
 	Some((
-		p.view.origin.0 + (y / dy - 1).max(0) as usize,
+		p.view
+			.layout
+			.line(p.view.origin.0 + (y / dy - 1).max(0) as usize),
 		// 単語の選択には押した文字の桁、挿入位置には近い文字境界を使う
 		p.view.origin.1 + ((x - p.margin + if cell { 0 } else { dx / 2 }) / dx).max(0) as usize,
 	))
+}
+
+//------------------------------------------------------------------------------
+/** スクロールを補正し、表の中だけ論理行とセル番号を返します */
+//------------------------------------------------------------------------------
+pub(super) fn table_at(h: HWND, lp: isize) -> Option<(usize, usize)> {
+	let p = image(h)?;
+	let (dy, _) = p.unit;
+	let x = lp as i16 as i32 - p.margin;
+	let y = (lp >> 16) as i16 as i32 - dy;
+	if x < 0 || y < 0 {
+		return None;
+	}
+	let screen = p.view.origin.0 + (y / dy) as usize;
+	let line = p.view.layout.line(screen);
+	let (_, geo) = p.view.layout.table(line)?;
+	Some((
+		line,
+		geo.hit(
+			x,
+			((screen - p.view.layout.screen(line)) as i32) * dy + y % dy,
+		)?,
+	))
+}
+//------------------------------------------------------------------------------
+/** 表示済み画像の上を押した場合に限り、対応する論理行とプレビュー番号を返します */
+//------------------------------------------------------------------------------
+pub(super) fn picture_at(h: HWND, lp: isize) -> Option<(usize, usize)> {
+	let p = image(h)?;
+	let (dy, _) = p.unit;
+	let x = lp as i16 as i32 - p.margin;
+	let y = (lp >> 16) as i16 as i32 - dy;
+	if x < 0 || y < 0 {
+		return None;
+	}
+	let mut rect = RECT::default();
+	// SAFETY: 同じ UI スレッドで管理中の本文領域の寸法を取得する
+	if unsafe { wm::GetClientRect(h, &mut rect) } == 0 {
+		return None;
+	}
+
+	p.view.pictures.iter().enumerate().find_map(|(i, pic)| {
+		let (w, height) = pic.extent(rect.right - p.margin, dy);
+		let top = (pic.start() as i64 - p.view.origin.0 as i64) * dy as i64;
+		(x < w && (top..top + height as i64).contains(&(y as i64)))
+			.then(|| (p.view.layout.line(pic.start()), i))
+	})
 }
 
 //------------------------------------------------------------------------------
@@ -448,7 +497,7 @@ pub(super) fn show(
 		.max()
 		.unwrap_or_default();
 	let last = (
-		rows.saturating_sub(size.0),
+		view.layout.screen(rows).saturating_sub(size.0),
 		(cols + 1).saturating_sub(size.1).max(view.origin.1),
 	);
 	let margin = unit.1 * gutter_columns(rows) as i32;
@@ -522,9 +571,10 @@ impl Image {
 								.saturating_sub(self.view.origin.1)
 								.min(self.size.1) as i32
 								* dx,
-						y: (1 + page
-							.pos
-							.0
+						y: (1 + self
+							.view
+							.layout
+							.screen(page.pos.0)
 							.saturating_sub(self.view.origin.0)
 							.min(self.size.0)) as i32
 							* dy,
@@ -598,8 +648,59 @@ impl Image {
 		}
 		// 表示対象行の先頭から本文、選択、カーソルの順に描画する
 		for (j, line) in page.lines.iter().enumerate() {
-			let row = origin.0 + j;
-			let y = (j + 1) as i32 * dy;
+			let row = self.view.layout.line(origin.0) + j;
+			let screen = self.view.layout.screen(row);
+			let y = (screen.saturating_sub(origin.0) + 1) as i32 * dy;
+			if let Some((table, geo)) = self.view.layout.table(row) {
+				let top = y - origin.0.saturating_sub(screen) as i32 * dy;
+				table.draw(
+					dc,
+					geo,
+					(left, top),
+					(dy, dx),
+					windows_sys::Win32::Foundation::RECT {
+						left,
+						top: dy,
+						right: r.right,
+						bottom: r.bottom,
+					},
+				);
+				if line.selection.as_ref().is_some_and(|r| !r.is_empty()) {
+					paint(
+						left,
+						y,
+						3,
+						(top + geo.height()).min(r.bottom) - y,
+						palette.selection,
+						palette.selected_space,
+						"",
+					);
+				}
+				continue;
+			}
+			if let Some(pic) = self.view.pictures.iter().find(|p| p.start() == screen) {
+				pic.draw(dc, origin.0, left, y, dy, r.right - left);
+				if line
+					.selection
+					.as_ref()
+					.is_some_and(|range| !range.is_empty())
+				{
+					let (w, height) = pic.extent(r.right - left, dy);
+					let bottom =
+						(y + height - origin.0.saturating_sub(screen) as i32 * dy).min(r.bottom);
+					let high = bottom - y;
+					if high > 0 {
+						let edge = |x, y, w, h| {
+							paint(x, y, w, h, palette.selection, palette.selected_space, "")
+						};
+						edge(left, y, w, 2.min(high));
+						edge(left, bottom - 2.min(high), w, 2.min(high));
+						edge(left, y, 2.min(w), high);
+						edge(left + w - 2.min(w), y, 2.min(w), high);
+					}
+				}
+				continue;
+			}
 			let active = row == page.pos.0 && self.view.active == self.side;
 			// 操作中の行では背景に現在行を優先し、差分は左端にも示す
 			let bg = if active {
@@ -785,6 +886,22 @@ impl Image {
 					"",
 				);
 			}
+
+			// 改行も選択している場合は空行でも一文字分の選択色を示す
+			if line.selection.as_ref().is_some_and(|r| r.end == usize::MAX)
+				&& col >= origin.1
+				&& col - origin.1 < self.size.1
+			{
+				paint(
+					left + (col - origin.1) as i32 * dx,
+					y,
+					dx,
+					dy,
+					palette.selection,
+					0,
+					"",
+				);
+			}
 			// 行末の選択色に隠れないようカーソルは最後に描く
 			if active && page.pos.1 >= origin.1 && page.pos.1 - origin.1 <= self.size.1 {
 				let x = left + (page.pos.1 - origin.1) as i32 * dx;
@@ -859,9 +976,15 @@ unsafe extern "system" fn proc(
 	_: usize,
 	_: usize,
 ) -> isize {
-	// SAFETY: 通知中だけ有効な子と描画先を使い、数値以外をキューに渡さない
+	// SAFETY: 通知中だけ有効な子と描画先を使い、ドロップの所有権は投稿成功時だけループに渡す
 	unsafe {
 		match msg {
+			wm::WM_DROPFILES => {
+				if wm::PostMessageW(h, msg, wp, lp) == 0 {
+					windows_sys::Win32::UI::Shell::DragFinish(wp as _);
+				}
+				return 0;
+			}
 			// SS_NOTIFY の標準動作ではバーまで本文扱いになるため、枠の判定は OS に任せます
 			wm::WM_NCHITTEST => return wm::DefWindowProcW(h, msg, wp, lp),
 			wm::WM_NCLBUTTONDOWN | wm::WM_NCLBUTTONDBLCLK

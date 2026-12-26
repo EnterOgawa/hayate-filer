@@ -2,7 +2,7 @@
 /*!
  * - ファイル: markdown.rs
  * - 概要: Markdown を読み取り専用の別画面で表示します
- * - バージョン: 01.03.01
+ * - バージョン: 01.05.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -26,7 +26,7 @@ mod rich;
 use super::{
 	Screen, compare, editor,
 	frame::{self, Frame, check},
-	keys, theme,
+	keys, theme, tools,
 	view::place,
 	wide,
 };
@@ -70,6 +70,10 @@ struct Document {
 pub(super) struct Dialog {
 	/// DLL より先に破棄して RichEdit の終了処理を完了します
 	frame: Frame,
+	/// PDF 保存、再読込、編集の順で親画面から借りるボタンです
+	buttons: [HWND; 3],
+	/// 親画面がボタンを破棄するまで画像を保持します
+	icons: tools::Tools<3>,
 	/// この画面が保持するシステム DLL の参照
 	_library: rich::Library,
 	/// プレビューを開いた時点の絶対パスです
@@ -121,10 +125,10 @@ fn arrange(owner: HWND, px: i32) -> io::Result<()> {
 	let gap = px / 2;
 	let h = px + 12;
 	let top = rect.bottom - 2 * gap - h;
-	let button = px * 8;
+	let button = h + gap;
 	let mut right = rect.right - gap;
-	// 閉じるボタンを右端に固定し、残りの幅を左の状態欄に割り当てる
-	for id in [CLOSE, EDIT, RELOAD, PDF] {
+	// 編集ボタンを右端に固定し、残りの幅を左の状態欄に割り当てる
+	for id in [EDIT, RELOAD, PDF] {
 		right -= button;
 		place(child(id), right, top + gap, button, h)?;
 		right -= gap;
@@ -204,14 +208,24 @@ pub(super) fn open(ui: &mut Screen, path: PathBuf) -> io::Result<()> {
 		STATUS,
 	)?;
 	// 表示上の左から右へ Tab で移動できるようにボタンを生成する
-	for (id, label) in [
+	let commands = [
 		(PDF, labels.markdown_pdf),
 		(RELOAD, labels.markdown_reload),
 		(EDIT, labels.markdown_edit),
-		(CLOSE, labels.viewer_close),
-	] {
-		frame::child(&frame, w!("BUTTON"), label, wm::WS_TABSTOP, id)?;
+	];
+	let mut buttons = [std::ptr::null_mut(); 3];
+	for (button, (id, label)) in buttons.iter_mut().zip(commands) {
+		*button = frame::child(
+			&frame,
+			w!("BUTTON"),
+			label,
+			wm::WS_TABSTOP | wm::BS_ICON as u32,
+			id,
+		)?;
 	}
+	let icons = tools::markdown_icons(buttons)?;
+	let hints: [_; 3] = std::array::from_fn(|i| (buttons[i], commands[i].1));
+	tools::hints(owner, &hints);
 	// SAFETY: 同一 UI スレッドで未表示の画面に可変枠を付け、配置には数値だけを渡す
 	unsafe {
 		let style = wm::GetWindowLongW(owner, wm::GWL_STYLE) as u32
@@ -242,6 +256,8 @@ pub(super) fn open(ui: &mut Screen, path: PathBuf) -> io::Result<()> {
 	arrange(owner, px)?;
 	let mut dialog = Dialog {
 		frame,
+		buttons,
+		icons,
 		_library: library,
 		path,
 		body,
@@ -344,6 +360,11 @@ impl Dialog {
 		// 配色変更だけなら表示中の本文を使い、外部編集を意図せず取り込まない
 		let old = if reload { None } else { self.source.clone() };
 		let dark = theme::dark();
+		if self.dark != dark
+			&& let Ok(icons) = tools::markdown_icons(self.buttons)
+		{
+			self.icons = icons;
+		}
 		self.dark = dark;
 		let points = self.frame.points;
 		let (tx, rx) = mpsc::sync_channel(1);

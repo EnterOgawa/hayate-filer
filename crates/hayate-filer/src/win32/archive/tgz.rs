@@ -2,7 +2,7 @@
 /*!
  * - ファイル: tgz.rs
  * - 概要: TGZ の内容一覧・選択コピー・展開と、書庫共通の検査を行います
- * - バージョン: 01.02.01
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -301,6 +301,8 @@ pub(super) fn relative(bytes: &[u8], directory: bool) -> io::Result<PathBuf> {
 /// 暗黙の親を含む一覧を、書庫内で初めて現れた順に構築します
 #[derive(Default)]
 pub(super) struct Listing {
+	/// TGZ では同じ親のフォルダ情報がファイルごとに繰り返されることがあります
+	merge_directories: bool,
 	/// 画面に渡す行です。書庫全体の指紋は確定時にまとめて付与します
 	rows: Vec<Member>,
 	/// 大文字に揃えた名前ごとの行番号と、明示された項目かを保持します
@@ -337,10 +339,10 @@ impl Listing {
 			// 暗黙の親と、後から現れた同じ名前のフォルダは一行にまとめる
 			if let Some((row, explicit)) = self.index.get_mut(&key) {
 				let previous = &self.rows[*row];
-				// 表記違い、ファイルとフォルダの競合、二度目の明示登録は曖昧なため拒否する
+				// 表記違い、ファイルとフォルダの競合、通常ファイルの二重登録は常に拒否する
 				if previous.name != prefix
 					|| previous.directory != is_directory
-					|| (leaf && *explicit)
+					|| (leaf && *explicit && !(directory && self.merge_directories))
 				{
 					return Err(invalid());
 				}
@@ -571,7 +573,10 @@ pub(super) fn scan(
 pub(super) fn contents(path: &Path) -> io::Result<Vec<Member>> {
 	let mut source = open(path)?;
 	let mut reader = DigestReader::new(&mut source)?;
-	let mut listing = Listing::default();
+	let mut listing = Listing {
+		merge_directories: true,
+		..Listing::default()
+	};
 	scan(MultiGzDecoder::new(&mut reader), |name, directory, size| {
 		listing.add(name, directory, size)?;
 		Ok(None)
@@ -605,6 +610,7 @@ pub(super) fn copy_members(path: &Path, items: &[Member], destination: &Path) ->
 		));
 	}
 	let mut output = Output::new(destination, Some(items))?;
+	output.listing.merge_directories = true;
 	scan(MultiGzDecoder::new(source), |name, directory, size| {
 		output.open(name, directory, size)
 	})?;
@@ -631,6 +637,7 @@ pub(super) fn extract(source: &Path, name: &str, stage: &Path) -> io::Result<()>
 	fs::create_dir(&content)?;
 	let input = MultiGzDecoder::new(open(source)?);
 	let mut output = Output::new(&content, None)?;
+	output.listing.merge_directories = true;
 	scan(input, |name, directory, size| {
 		output.open(name, directory, size)
 	})?;

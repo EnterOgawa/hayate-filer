@@ -2,7 +2,7 @@
 /*!
  * - ファイル: workset_dialog.rs
  * - 概要: 所有者付きの入力画面と確認画面を共通化します
- * - バージョン: 01.18.01
+ * - バージョン: 01.19.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: 操作結果を呼び出し元に返します。子コントロールは所有者のフォントを借用します。
  */
 //------------------------------------------------------------------------------
 
@@ -121,8 +123,21 @@ pub(super) fn image_name(
 	original: &str,
 	end: usize,
 ) -> io::Result<Option<String>> {
+	item_name(ui, owner, ui.layout.language.labels().rename, original, end)
+}
+
+//------------------------------------------------------------------------------
+/** owner 上で caption の名前入力を表示します。original の先頭 end 単位を選択し、取消時は変更せず None を返します */
+//------------------------------------------------------------------------------
+pub(super) fn item_name(
+	ui: &Screen,
+	owner: HWND,
+	caption: &str,
+	original: &str,
+	end: usize,
+) -> io::Result<Option<String>> {
 	let t = ui.layout.language.labels();
-	with_modal_owner(ui, owner, t.rename, (420, 138), |modal| {
+	with_modal_owner(ui, owner, caption, (420, 138), |modal| {
 		modal.place(w!("STATIC"), t.name, 0, PROMPT, (12, 12, 396, 18))?;
 		let field = modal.place(
 			w!("EDIT"),

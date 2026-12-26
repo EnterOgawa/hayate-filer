@@ -2,7 +2,7 @@
 /*!
  * - ファイル: file_job.rs
  * - 概要: 一覧で確定したファイル操作を専用スレッドで直列に実行します
- * - バージョン: 01.29.00
+ * - バージョン: 01.36.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -96,6 +96,8 @@ pub(super) fn permanent_key(key: crate::shortcuts::Key) -> Option<usize> {
 
 /// ワーカーに渡す新規依頼と確認済みの操作を区別します
 enum Task {
+	/// 一覧で選択された文書の絶対パスです
+	OpenDocument(PathBuf),
 	/// 確定した順番の入力 PDF と分割範囲です
 	Pages(Vec<PathBuf>, String),
 	/// 分割・結合の確定入力と進捗です
@@ -116,9 +118,11 @@ enum Task {
 enum Paste {
 	/// 通番で保護されたクリップボードと一件の宛先を使います
 	Clipboard(Request),
-	/// ドロップで確定したコピー元だけを使います
+	/// ドロップで確定した転送元だけを使います
 	Drop {
-		/// コピーするファイルやフォルダの絶対パスです
+		/// フォルダを直接指定したときだけ移動を検討します
+		direct: bool,
+		/// 転送するファイルやフォルダの絶対パスです
 		sources: Vec<PathBuf>,
 		/// ドロップ先のフォルダの絶対パスです
 		destination: PathBuf,
@@ -127,10 +131,16 @@ enum Paste {
 
 /// 確認が必要な場合は削除を保留したまま UI へ返します
 enum Outcome {
+	/// 削除中の照会です。画面を閉じるときは承認せずに返信を破棄します
+	Blocked(PathBuf, deletion::Issue, SyncSender<deletion::Answer>),
+	/// 判定後に UI で開く文書または動画です
+	Document(PathBuf, super::activate::Handler),
 	/// 未展開の先頭書庫の入力と、誤入力後かどうかを UI に伝えます
 	Password(Request, bool),
 	/// 生成名と、移動元・移動先で同じ実体を照合できた場合だけ復元情報を返します
 	Copied(transfer::Copies, Option<Undo>),
+	/// ドロップ移動の完了または中断後に元の一覧も照合します
+	DroppedMove(PathBuf, io::Result<transfer::Copies>, Option<Undo>),
 	/// シェルの一部完了に備えて宛先の一覧を照合します
 	ShellCopyFailed(io::Error),
 	/// 全件の削除を確認した元のパスです
@@ -142,8 +152,69 @@ enum Outcome {
 }
 
 //------------------------------------------------------------------------------
+/** 固定ディスクと RAM ディスクだけを移動候補とし、ネットワークや不明な種類は除きます */
+//------------------------------------------------------------------------------
+fn local_drop_drive(kind: u32) -> bool {
+	matches!(kind, 3 | 6)
+}
+
+//------------------------------------------------------------------------------
+/** ドロップ元の親が一つで、宛先と同じローカルドライブ上ならその親を返します。不明時はコピーに限定します */
+//------------------------------------------------------------------------------
+fn move_origin<'a>(
+	sources: &'a [PathBuf],
+	destination: &std::path::Path,
+) -> Option<&'a std::path::Path> {
+	use std::path::{Component, Prefix};
+	use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+	let parent = sources.first()?.parent()?;
+	let Some(Component::Prefix(prefix)) = parent.components().next() else {
+		return None;
+	};
+	let Prefix::Disk(letter) = prefix.kind() else {
+		return None;
+	};
+	if destination.components().next() != Some(Component::Prefix(prefix))
+		|| sources.iter().any(|p| p.parent() != Some(parent))
+	{
+		return None;
+	}
+	let root = [u16::from(letter), 58, 92, 0];
+	// SAFETY: 終端付きのドライブルートを同期呼び出し中保持し、割当共有や不明な種類を除く
+	if !local_drop_drive(unsafe { GetDriveTypeW(root.as_ptr()) }) {
+		return None;
+	}
+	// 共有へのリンクや別ボリュームのマウント先を移動対象にしない
+	let from = parent.canonicalize().ok()?;
+	let to = destination.canonicalize().ok()?;
+	(from != to && on_drive(&from, letter) && on_drive(&to, letter)).then_some(parent)
+}
+
+//------------------------------------------------------------------------------
+/** 解決済みの path のボリュームが指定のドライブルートなら真、照会失敗なら偽を返します */
+//------------------------------------------------------------------------------
+fn on_drive(path: &std::path::Path, letter: u8) -> bool {
+	use std::{
+		os::windows::ffi::OsStrExt,
+		path::{Component, Prefix},
+	};
+	use windows_sys::Win32::Storage::FileSystem::GetVolumePathNameW;
+	if !matches!(path.components().next(), Some(Component::Prefix(p)) if p.kind() == Prefix::VerbatimDisk(letter))
+	{
+		return false;
+	}
+	let full: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+	let mut root = vec![0; full.len() + 1];
+	// SAFETY: 終端付きの絶対パスと区切り文字も収まる書き込み用配列を同期呼び出し中保持する
+	let ok = unsafe { GetVolumePathNameW(full.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
+	let root = root.strip_prefix(&[92, 92, 63, 92]).unwrap_or(&root);
+	ok != 0 && root.starts_with(&[u16::from(letter), 58, 92, 0])
+}
+
+//------------------------------------------------------------------------------
 /**
  * 貼り付けを専用 STA で実行し、独自コピーの着手を owner に非同期通知します。
+ * 同じ通番を所有する間だけ copied の確定済みコピー元を直接使います。
  * ドロップ元はシェルへの委譲時も確定したパスで渡します。失敗時に再実行しません。
  * 移動ではシェル実行の前後とも対象を確認できたときだけ、取り消し用の情報を返します
  */
@@ -153,6 +224,7 @@ fn paste(
 	progress: &transfer::Progress,
 	clipboard: &mut super::archive_dialog::Clipboard,
 	owner: usize,
+	copied: Option<&CopiedPaths>,
 ) -> Outcome {
 	match request {
 		Paste::Clipboard(job) => {
@@ -162,13 +234,19 @@ fn paste(
 			};
 			let mut moved = None;
 			// 実際の切り貼りは従来どおりシェルへ任せ、識別できない場合は復元情報だけを省く
-			match transfer::paste(
-				job.sequence,
-				destination,
-				progress,
-				|| notify_paste(owner),
-				|sources| moved = Undo::before_move(sources, destination),
-			) {
+			let result = if let Some(saved) = copied.filter(|c| c.matches(job.sequence)) {
+				transfer::copy_fixed(&saved.paths, destination, progress, || notify_paste(owner))
+					.map(Some)
+			} else {
+				transfer::paste(
+					job.sequence,
+					destination,
+					progress,
+					|| notify_paste(owner),
+					|sources| moved = Undo::before_move(sources, destination),
+				)
+			};
+			match result {
 				Ok(Some(copies)) => {
 					// 同一フォルダへの複製などはシェルの成功後だけ新しい名前を照合する
 					if matches!(
@@ -187,26 +265,39 @@ fn paste(
 		Paste::Drop {
 			sources,
 			destination,
-		} => match transfer::copy_fixed(&sources, &destination, progress, || notify_paste(owner)) {
-			Ok(copies @ (transfer::Copies::Shell | transfer::Copies::ShellNames(_))) => {
-				match shell_menu::copy_dropped(&sources, &destination) {
-					Ok(()) => Outcome::Copied(copies, None),
-					Err(error) => Outcome::ShellCopyFailed(error),
-				}
+			direct,
+		} => {
+			if direct && let Some(parent) = move_origin(&sources, &destination) {
+				let undo = Undo::before_move(&sources, &destination);
+				let result = shell_menu::transfer_dropped(&sources, &destination, true);
+				let undo = undo.and_then(Undo::after_move);
+				return Outcome::DroppedMove(
+					parent.to_owned(),
+					result.map(|()| transfer::shell_targets(&sources, &destination)),
+					undo,
+				);
 			}
-			Ok(copies) => Outcome::Copied(copies, None),
-			Err(error) => Outcome::Done(Err(error)),
-		},
+			match transfer::copy_fixed(&sources, &destination, progress, || notify_paste(owner)) {
+				Ok(copies @ (transfer::Copies::Shell | transfer::Copies::ShellNames(_))) => {
+					match shell_menu::transfer_dropped(&sources, &destination, false) {
+						Ok(()) => Outcome::Copied(copies, None),
+						Err(error) => Outcome::ShellCopyFailed(error),
+					}
+				}
+				Ok(copies) => Outcome::Copied(copies, None),
+				Err(error) => Outcome::Done(Err(error)),
+			}
+		}
 	}
 }
 
 //------------------------------------------------------------------------------
 /** 専用 STA で準備した plan を受け取り、要確認なら UI に返します。計画が無効なら変更しません */
 //------------------------------------------------------------------------------
-fn delete(plan: io::Result<deletion::Plan>, id: usize) -> Outcome {
+fn delete(plan: io::Result<deletion::Plan>, id: usize, ask: &deletion::Ask<'_>) -> Outcome {
 	match plan {
 		Ok(plan) if plan.network() || id != DELETE_KEY => Outcome::Confirm(plan),
-		Ok(plan) => match plan.run() {
+		Ok(plan) => match plan.run_with(ask) {
 			Ok(paths) => Outcome::Deleted(paths),
 			Err(e) => Outcome::Done(Err(e)),
 		},
@@ -245,16 +336,51 @@ pub(super) fn parts_error(t: &crate::language::Labels, error: &io::Error) -> &'s
 	}
 }
 
+/// 専用 STA がコピーに成功したときのパスとクリップボードの通番です
+struct CopiedPaths {
+	/// シェルへの公開直後の通番です
+	sequence: u32,
+	/// 選択変更後にも維持する絶対パスです
+	paths: Vec<PathBuf>,
+}
+
+impl CopiedPaths {
+	//------------------------------------------------------------------------------
+	/** 貼り付け開始時の通番と現在の所有スレッドを確認し、外部からの置換時には再利用しません */
+	//------------------------------------------------------------------------------
+	fn matches(&self, sequence: u32) -> bool {
+		if sequence == 0 || sequence != self.sequence {
+			return false;
+		}
+		// SAFETY: 所有ウィンドウのスレッドと通番だけを照会し、ハンドルを保持しません
+		unsafe {
+			let owner = DataExchange::GetClipboardOwner();
+			!owner.is_null()
+				&& wm::GetWindowThreadProcessId(owner, std::ptr::null_mut())
+					== windows_sys::Win32::System::Threading::GetCurrentThreadId()
+				&& DataExchange::GetClipboardSequenceNumber() == sequence
+		}
+	}
+}
+
 //------------------------------------------------------------------------------
 /**
  * 専用 STA で task を実行し、書庫の選択コピーには clipboard を使います。
+ * 通常コピーが成功したときだけ copied に対象を引き継ぎます。
  * 通常コピーの着手は owner に非同期通知し、完了時にはコピーと移動を区別して返します。
  * 確認が必要な削除では対象を識別してから UI に返します。失敗した操作を再実行しません
  */
 //------------------------------------------------------------------------------
-fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner: usize) -> Outcome {
+fn dispatch(
+	task: Task,
+	clipboard: &mut super::archive_dialog::Clipboard,
+	owner: usize,
+	copied: &mut Option<CopiedPaths>,
+	ask: &deletion::Ask<'_>,
+) -> Outcome {
 	let target = match &task {
-		Task::Parts(..)
+		Task::OpenDocument(_)
+		| Task::Parts(..)
 		| Task::Pages(..)
 		| Task::Paste(..)
 		| Task::Compact(..)
@@ -268,6 +394,13 @@ fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner:
 		return Outcome::Done(Err(e));
 	}
 	match task {
+		Task::OpenDocument(path) => match super::activate::resolve(&path) {
+			Ok(super::activate::Handler::Associated) => {
+				Outcome::Done(super::activate::associated(&[path]))
+			}
+			Ok(kind) => Outcome::Document(path, kind),
+			Err(err) => Outcome::Done(Err(err)),
+		},
 		Task::Pages(paths, ranges) => created(super::pdf_pages::run(&paths, &ranges)),
 		Task::Parts(request, progress) => {
 			progress.start_parts();
@@ -291,17 +424,22 @@ fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner:
 			super::theme::set(previous);
 			Outcome::Done(result)
 		}
-		Task::Paste(request, progress) => paste(request, &progress, clipboard, owner),
-		Task::Approved(plan, _) => match plan.run() {
+		Task::Paste(request, progress) => {
+			paste(request, &progress, clipboard, owner, copied.as_ref())
+		}
+		Task::Approved(plan, _) => match plan.run_with(ask) {
 			Ok(paths) => Outcome::Deleted(paths),
 			Err(e) => Outcome::Done(Err(e)),
 		},
-		Task::Start(job, _, _) if matches!(job.id, RECYCLE | DELETE_KEY | PERMANENT) => {
-			delete(deletion::Plan::prepare(job.paths, job.id), job.id)
-		}
+		Task::Start(job, _, _) if matches!(job.id, RECYCLE | DELETE_KEY | PERMANENT) => delete(
+			deletion::Plan::prepare_with(job.paths, job.id, ask),
+			job.id,
+			ask,
+		),
 		Task::DeleteImage(id, path, identity) => delete(
 			deletion::Plan::prepare_image(path, id == PERMANENT, identity),
 			id,
+			ask,
 		),
 		Task::Start(mut job, _, secret) if job.id == EXTRACT => {
 			// 複数書庫を順に展開し再試行の開始位置を記録する
@@ -338,6 +476,22 @@ fn dispatch(task: Task, clipboard: &mut super::archive_dialog::Clipboard, owner:
 				Ok(name) => Outcome::Copied(transfer::Copies::Archive([name].into()), None),
 				Err(error) => Outcome::Done(Err(error)),
 			}
+		}
+		Task::Start(job, _, None) if job.id == COPY && job.members.is_empty() => {
+			*copied = None;
+			let result = execute(&job, clipboard);
+			if result.is_ok() {
+				// SAFETY: シェルのコピー完了後、遅延描画を要求せずに通番を取得します
+				let sequence = unsafe { DataExchange::GetClipboardSequenceNumber() };
+				let saved = CopiedPaths {
+					sequence,
+					paths: job.paths,
+				};
+				if saved.matches(sequence) {
+					*copied = Some(saved);
+				}
+			}
+			Outcome::Done(result)
 		}
 		Task::Start(job, _, secret) => Outcome::Done(match secret {
 			Some(key) => archive::with_password(&key, || execute(&job, clipboard)),
@@ -444,13 +598,36 @@ fn worker(
 	}
 	let mut message = wm::MSG::default();
 	let mut clipboard = super::archive_dialog::Clipboard::default();
+	let mut copied: Option<CopiedPaths> = None;
 	// 要求の切断または終了通知まで専用スレッドで処理する
 	loop {
+		if copied.as_ref().is_some_and(|c| !c.matches(c.sequence)) {
+			copied = None;
+		}
 		match requests.try_recv() {
 			Ok(job) => {
 				let paste = matches!(&job, Task::Paste(..));
 				// 受信側の終了後には新しい依頼を実行しない
-				if results.send(dispatch(job, &mut clipboard, owner)).is_err() {
+				if results
+					.send(dispatch(
+						job,
+						&mut clipboard,
+						owner,
+						&mut copied,
+						&|path, issue| {
+							// UI スレッドでは待たず、回答経路が消えたときは中止する
+							let (send, recv) = mpsc::sync_channel(1);
+							if results
+								.send(Outcome::Blocked(path.to_owned(), issue, send))
+								.is_err()
+							{
+								return deletion::Answer::Cancel;
+							}
+							recv.recv().unwrap_or(deletion::Answer::Cancel)
+						},
+					))
+					.is_err()
+				{
 					break;
 				}
 				// 完了結果を回収可能にしてから、進捗画面を閉じるための通知を送る
@@ -510,6 +687,23 @@ pub(super) struct Jobs {
 
 impl Jobs {
 	//------------------------------------------------------------------------------
+	/** UI で通常コピー中の作成済み項目を受け取り、未確定の操作では一覧の反映を延期します */
+	//------------------------------------------------------------------------------
+	pub(super) fn defer_listing(&self, live: &mut super::list::live::Live) -> bool {
+		if self.active == Some(PASTE)
+			&& let Some(progress) = &self.progress
+			&& let Some(folder) = &self.folder
+			&& let Some(names) = progress.shared.take_outputs()
+		{
+			if !names.is_empty() {
+				live.push((folder.clone(), Some(names)));
+			}
+			return false;
+		}
+		self.busy()
+	}
+
+	//------------------------------------------------------------------------------
 	/** UI スレッドで主画面に完了を知らせる窓口を作ります。終了時は主画面の破棄前に結果を回収します */
 	//------------------------------------------------------------------------------
 	pub(super) fn new(owner: windows_sys::Win32::Foundation::HWND) -> Self {
@@ -565,6 +759,20 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
+	/** UI スレッドで起動対象を固定します。受付失敗や競合では現在の一覧を保ちます */
+	//------------------------------------------------------------------------------
+	pub(super) fn open_document(&mut self, ui: &mut Screen, path: PathBuf) -> io::Result<()> {
+		let labels = ui.layout.language.labels();
+		if self.busy() {
+			return status::notice(ui, labels.context_busy);
+		}
+		if !self.enqueue_task(OPEN, None, None, Task::OpenDocument(path), None) {
+			return status::notice(ui, labels.open_failed);
+		}
+		Ok(())
+	}
+
+	//------------------------------------------------------------------------------
 	/** UI スレッドから一件を予約します。満杯・開始失敗時は要求を実行せず表示で通知します */
 	//------------------------------------------------------------------------------
 	pub(super) fn submit(&mut self, ui: &mut Screen, request: Request) -> io::Result<()> {
@@ -594,15 +802,16 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドでドロップ時のコピー元と宛先を所有し、貼り付けの進捗と一覧照合を予約します。空の選択と相対パスは InvalidInput を返します。処理中や起動失敗時は新しい操作を実行せず、UI に受付状態を通知します。受理後の失敗や中断では元データと確定済みの出力を維持します */
+	/** UI スレッドでドロップ時の転送元と宛先、フォルダ直接指定 direct を所有し、貼り付けの進捗と一覧照合を予約します。空の選択と相対パスは InvalidInput を返します。処理中や起動失敗時は新しい操作を実行せず、UI に受付状態を通知します。失敗や中断では未処理の元データと確定済みの出力を維持します */
 	//------------------------------------------------------------------------------
-	pub(super) fn drop_copy(
+	pub(super) fn drop_files(
 		&mut self,
 		ui: &mut Screen,
 		sources: Vec<PathBuf>,
 		destination: PathBuf,
+		direct: bool,
 	) -> io::Result<()> {
-		// コピー元の欠落と不確かな宛先を投入前に除く
+		// 転送元の欠落と不確かな宛先を投入前に除く
 		if sources.is_empty()
 			|| !destination.is_absolute()
 			|| sources.iter().any(|p| !p.is_absolute())
@@ -618,6 +827,7 @@ impl Jobs {
 		let folder = destination.clone();
 		let task = Task::Paste(
 			Paste::Drop {
+				direct,
 				sources,
 				destination,
 			},
@@ -855,6 +1065,31 @@ impl Jobs {
 			self.archive_progress = None;
 		}
 		let (result, shell_copy_failed) = match outcome {
+			Ok(Outcome::Blocked(path, issue, reply)) => {
+				if self.tx.is_some() {
+					let owner = match &self.gallery {
+						Some(origin) => origin.owner(ui),
+						None => Some(ui.frame.handle),
+					};
+					if let Some(owner) = owner {
+						let answer = deletion::prompt(ui, owner, &path, issue)?;
+						let _ = reply.try_send(answer);
+					}
+				}
+				return Ok(());
+			}
+			Ok(Outcome::Document(path, kind)) => {
+				if self.tx.is_none() || self.active != Some(OPEN) {
+					(Ok(()), false)
+				} else {
+					let result = match kind {
+						super::activate::Handler::Text => super::editor::open(ui, vec![path]),
+						super::activate::Handler::Media => super::media::open(ui, &path),
+						_ => Err(io::ErrorKind::Unsupported.into()),
+					};
+					(result, false)
+				}
+			}
 			Ok(Outcome::Password(job, retry)) => {
 				self.active = None;
 				super::reconcile(ui, self.folder.as_deref(), None)?;
@@ -891,6 +1126,31 @@ impl Jobs {
 				return status::notice(ui, message);
 			}
 			Ok(Outcome::Done(value)) => (value, false),
+			Ok(Outcome::DroppedMove(source, result, undo)) => {
+				self.active = None;
+				self.progress = None;
+				status::clear_notice(ui);
+				if let Some(undo) = undo {
+					ui.rename.history.moved(undo);
+				}
+				super::reconcile(ui, Some(&source), None)?;
+				let folder = self.folder.as_deref().ok_or(io::ErrorKind::InvalidData)?;
+				return match result {
+					Ok(names) => super::copied(&mut ui.panes, folder, names),
+					Err(error) => {
+						super::reconcile(ui, Some(folder), None)?;
+						let labels = ui.layout.language.labels();
+						status::notice(
+							ui,
+							if error.kind() == io::ErrorKind::Interrupted {
+								labels.copy_cancelled
+							} else {
+								labels.context_error
+							},
+						)
+					}
+				};
+			}
 			Ok(Outcome::ShellCopyFailed(error)) => (Err(error), true),
 			Ok(Outcome::Copied(copies, moved)) => {
 				let action = self.active.take();

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: model.rs
  * - 概要: 行と表示桁を対応付けて通常編集・矩形編集・検索置換を処理します
- * - バージョン: 01.07.02
+ * - バージョン: 01.08.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -192,6 +192,8 @@ pub(super) struct Buffer {
 	pub rect: bool,
 	/// タブ間隔です
 	pub tab: usize,
+	/// 保存時の履歴位置。分岐で失われた場合は None です
+	saved_depth: Option<usize>,
 	/// 適用済み操作です
 	undo: Vec<History>,
 	/// 取り消した操作です
@@ -199,6 +201,7 @@ pub(super) struct Buffer {
 }
 
 impl Buffer {
+
 	//------------------------------------------------------------------------------
 	/** 読み込みが完了した文書とタブ幅を引き取り、履歴と選択を初期化します */
 	//------------------------------------------------------------------------------
@@ -210,6 +213,7 @@ impl Buffer {
 			anchor: None,
 			rect: false,
 			tab,
+			saved_depth: Some(0),
 			undo: vec![],
 			redo: vec![],
 		}
@@ -218,7 +222,7 @@ impl Buffer {
 	/** 保存されていない変更の有無を返します */
 	//------------------------------------------------------------------------------
 	pub fn dirty(&self) -> bool {
-		!self.undo.is_empty()
+		self.saved_depth != Some(self.undo.len())
 	}
 	//------------------------------------------------------------------------------
 	/** 保存に成功した場合だけ編集履歴を確定します */
@@ -227,10 +231,34 @@ impl Buffer {
 		// 変更のない文書は書き直さず、保存に失敗したときは両方の履歴を残す
 		if self.dirty() {
 			self.doc.save()?;
+			self.saved_depth = Some(0);
 			self.undo.clear();
 			self.redo.clear();
 		}
 		Ok(())
+	}
+	//------------------------------------------------------------------------------
+	/** ノートのみ保存位置を更新し、失敗時は履歴と保存位置を維持します */
+	//------------------------------------------------------------------------------
+	pub fn save_note(&mut self) -> io::Result<()> {
+		if self.dirty() {
+			self.doc.save()?;
+			self.saved_depth = Some(self.undo.len());
+		}
+		Ok(())
+	}
+	//------------------------------------------------------------------------------
+	/** 新しい編集を記録し、破棄するやり直し履歴に保存位置があれば無効にします */
+	//------------------------------------------------------------------------------
+	fn push_history(&mut self, change: History) {
+		if self
+			.saved_depth
+			.is_some_and(|depth| depth > self.undo.len())
+		{
+			self.saved_depth = None;
+		}
+		self.undo.push(change);
+		self.redo.clear();
 	}
 	//------------------------------------------------------------------------------
 	/** 表示桁の変更では文字境界を維持します */
@@ -689,8 +717,7 @@ impl Buffer {
 		self.run_inline(line, &change, true)?;
 		// 同じ本文を入れ直したときも選択は解除し、やり直し可能な操作は残す
 		if change.text[0] != change.text[1] {
-			self.undo.push(History::Inline(change));
-			self.redo.clear();
+			self.push_history(History::Inline(change));
 		}
 		Ok(())
 	}
@@ -743,8 +770,7 @@ impl Buffer {
 		self.run(&change, true)?;
 		// 変更がない場合は取り消した編集を引き続きやり直せるようにする
 		if !change.patches.is_empty() {
-			self.undo.push(History::Rows(change));
-			self.redo.clear();
+			self.push_history(History::Rows(change));
 		}
 		Ok(())
 	}

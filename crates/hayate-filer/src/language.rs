@@ -2,7 +2,7 @@
 /*!
  * - ファイル: language.rs
  * - 概要: 組み込まれた翻訳と言語コードを対応付けます
- * - バージョン: 01.98.00
+ * - バージョン: 02.03.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: Windows 版の基本表示用。
  */
 //------------------------------------------------------------------------------
 
@@ -425,6 +427,10 @@ pub(crate) struct Labels {
 	pub(crate) ed_search: &'static str,
 	/// テキスト編集の「本文フォント…」に使用します
 	pub(crate) ed_typeface: &'static str,
+	/// 印刷時の文字サイズを選ぶメニューの表示名
+	pub(crate) ed_print_size: &'static str,
+	/// 用紙の幅を超える行を折り返して印刷するか尋ねる確認文
+	pub(crate) ed_print_wrap: &'static str,
 	/// テキスト編集の「タブ幅」に使用します
 	pub(crate) ed_tab_width: &'static str,
 	/// テキスト編集の「行へ移動」に使用します
@@ -1221,6 +1227,22 @@ pub(crate) struct Labels {
 	pub(crate) recycle_many: &'static str,
 	/// ごみ箱への移動を完了できませんでした。完全削除は行いません。 の表示文言
 	pub(crate) recycle_error: &'static str,
+	/// 読み取り専用の削除確認です
+	pub(crate) delete_readonly: &'static str,
+	/// 今回の一件だけの承認です
+	pub(crate) delete_once: &'static str,
+	/// 今回の読み取り専用全件の承認です
+	pub(crate) delete_all: &'static str,
+	/// 使用中の案内です
+	pub(crate) delete_locked: &'static str,
+	/// 削除の再試行です
+	pub(crate) delete_retry: &'static str,
+	/// 同名競合による委譲です
+	pub(crate) shell_conflict: &'static str,
+	/// 経路情報の上限による委譲です
+	pub(crate) shell_limit: &'static str,
+	/// 特殊な属性または形式による委譲です
+	pub(crate) shell_special: &'static str,
 	/// ローカルの完全削除確認の題名
 	pub(crate) local_delete_title: &'static str,
 	/// 一件の完全削除確認です
@@ -1417,6 +1439,8 @@ pub(crate) struct Labels {
 	pub(crate) copy_title: &'static str,
 	/// コピー対象の列挙中の案内です
 	pub(crate) copy_preparing: &'static str,
+	/// コピー先のフォルダ作成中の案内です
+	pub(crate) copy_folders: &'static str,
 	/// 開始時に選んだコピー先の見出しです
 	pub(crate) copy_destination: &'static str,
 	/// 中止処理中の案内です

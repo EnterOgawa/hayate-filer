@@ -2,7 +2,7 @@
 /*!
  * - ファイル: menu.rs
  * - 概要: 編集メニューと下部キーの操作番号を共有します
- * - バージョン: 01.04.02
+ * - バージョン: 01.06.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -29,6 +29,32 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging as wm};
 
 /// F1 から F10 までの操作番号です
 pub(super) const KEYS: [usize; 10] = [36, 4, 38, 39, 9, 28, 11, 10, 14, 37];
+
+/// 操作中の文書を印刷するコマンド番号です
+pub(super) const PRINT: usize = 43;
+/// 印刷専用の文字サイズをポイントで並べます
+pub(super) const POINTS: [u8; 12] = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24];
+/// 文字サイズのメニュー番号の先頭です
+pub(super) const SIZE_BASE: usize = 100;
+/// 初期値は従来と同じ 10 ポイントです
+pub(super) const DEFAULT_SIZE: usize = 4;
+
+//------------------------------------------------------------------------------
+/** 編集画面のファイルメニュー内で印刷の文字サイズを一つだけ選択します */
+//------------------------------------------------------------------------------
+pub(super) fn print_size(h: HWND, index: usize) {
+	let start = (BASE + SIZE_BASE) as u32;
+	// SAFETY: 同じ UI スレッドで所有中のメニューの連続した項目だけを更新する
+	unsafe {
+		wm::CheckMenuRadioItem(
+			wm::GetMenu(h),
+			start,
+			start + POINTS.len() as u32 - 1,
+			start + index as u32,
+			wm::MF_BYCOMMAND,
+		);
+	}
+}
 
 //------------------------------------------------------------------------------
 /** 言語に合わせたキーの説明を返します */
@@ -131,6 +157,12 @@ pub(super) fn install(h: HWND, t: &Labels, pair: bool) -> io::Result<()> {
 		parent.item(BASE + id, label(t, id), &format!("F{}{alt}", i + 1))?;
 	}
 	file.item(BASE + 7, t.hex_save, "Ctrl+S")?;
+	file.item(BASE + PRINT, t.viewer_print, "Ctrl+P")?;
+	let sizes = Menu::new(false)?;
+	for (index, points) in POINTS.iter().enumerate() {
+		sizes.item(BASE + SIZE_BASE + index, &format!("{points} pt"), "")?;
+	}
+	file.add(t.ed_print_size, sizes)?;
 	file.item(BASE + 60, t.ed_reload, "")?;
 	let enc = Menu::new(false)?;
 	// 自動判定を除き、明示して開き直せる文字コードを列挙する
@@ -177,6 +209,7 @@ pub(super) fn install(h: HWND, t: &Labels, pair: bool) -> io::Result<()> {
 	frame::check(unsafe { wm::SetMenu(h, bar.0) })?;
 	std::mem::forget(bar);
 	tab(h, 41);
+	print_size(h, DEFAULT_SIZE);
 	super::super::theme::apply_menu(h);
 	Ok(())
 }

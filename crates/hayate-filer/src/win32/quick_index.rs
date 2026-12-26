@@ -2,7 +2,7 @@
 /*!
  * - ファイル: quick_index.rs
  * - 概要: 指定フォルダの重複ファイル検索を主画面と並行して操作します
- * - バージョン: 01.03.01
+ * - バージョン: 01.04.00
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -380,6 +380,9 @@ impl Dialog {
 			// SAFETY: 所有スレッドで存続中の主画面へ表示を戻す
 			unsafe { wm::SetForegroundWindow(ui.frame.handle) };
 			return Ok(());
+		}
+		if super::activate::needs_probe(&path, super::activate::handler(&path)) {
+			return opening.open_document(ui, path);
 		}
 		opening.submit(
 			ui,

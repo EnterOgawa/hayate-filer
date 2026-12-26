@@ -2,7 +2,7 @@
 /*!
  * - ファイル: copy_dialog.rs
  * - 概要: 通常コピーの進捗を表示し、主画面の操作を妨げずに中止を受け付けます
- * - バージョン: 01.02.00
+ * - バージョン: 01.04.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: 画面は UI スレッドが所有します。作業スレッドとは進捗情報だけを共有します。
  */
 //------------------------------------------------------------------------------
 
@@ -58,6 +60,16 @@ impl Display {
 	) -> Option<String> {
 		// 列挙中に画面を開いた後で競合が見つかり、シェルに引き継ぐ場合もある
 		let Some(snapshot) = self.shared.snapshot() else {
+			if let Some(reason) = self.shared.fallback.get() {
+				self.window.take();
+				let t = ui.layout.language.labels();
+				let reason = match reason {
+					transfer::Fallback::Conflict => t.shell_conflict,
+					transfer::Fallback::Limit => t.shell_limit,
+					transfer::Fallback::Special => t.shell_special,
+				};
+				return Some(format!("Windows ({reason})"));
+			}
 			// 引き継ぎ後は一覧の Esc を案内し続けず、受付時の表示に戻す
 			return self
 				.window
@@ -277,10 +289,12 @@ impl Window {
 			self.language.set(language);
 		}
 		let percent = snapshot.percent();
+		let preparation = snapshot.preparation(labels);
 		// 列挙中や停止要求中は不確かな完了見込みを示さず、処理段階を示す
 		let details = match percent {
 			_ if snapshot.stopping && self.parts => labels.sync_stopping.to_owned(),
 			_ if snapshot.stopping => labels.copy_stopping.to_owned(),
+			_ if !self.parts && preparation.is_some() => preparation.unwrap_or_default(),
 			Some(value) => format!(
 				"{value}%      {} / {}      {:.1} MiB/s",
 				amount(snapshot.bytes),

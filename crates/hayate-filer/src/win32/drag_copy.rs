@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: drag_copy.rs
- * - 概要: 選択したファイルをドラッグし、一覧、タブ、ツリー上でコピーします
- * - バージョン: 01.01.01
+ * - 概要: 選択したファイルをドラッグし、一覧、タブ、ツリー上で転送します
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: UI スレッドで転送元と転送先を確定し、書き込みはファイル操作のワーカーに任せます。
  */
 //------------------------------------------------------------------------------
 
@@ -110,20 +112,26 @@ pub(super) fn begin(list: HWND, row: i32) {
 }
 
 //------------------------------------------------------------------------------
-/** クライアント座標にあるフォルダ、タブ、または一覧の現在地を返します。無効な位置では実行しません */
+/** クライアント座標にあるフォルダ、タブ、または一覧の現在地と、フォルダへの直接指定かを返します。無効な位置では実行しません */
 //------------------------------------------------------------------------------
-fn destination(ui: &Screen, handle: HWND, point: POINT) -> Option<PathBuf> {
+fn destination(ui: &Screen, handle: HWND, point: POINT) -> Option<(PathBuf, bool)> {
 	// ツリー上の座標を移動先のフォルダに変換する
 	if handle == ui.tree {
-		return ui.paths.drop_folder(handle, point);
+		return ui
+			.paths
+			.drop_folder(handle, point)
+			.map(|folder| (folder, true));
 	}
 	// 表示ペインの中からポインター直下の部品を探す
 	for pane in ui.panes.iter().take(ui.layout.count) {
 		// タブ上ではそのタブが示すフォルダを使う
 		if handle == pane.strip {
-			return Some(pane.tabs[super::tabs::hit(pane, point)?].path.clone());
+			return Some((
+				pane.tabs[super::tabs::hit(pane, point)?].path.clone(),
+				false,
+			));
 		}
-		// 一覧では現在のフォルダをコピー先の基準にする
+		// 一覧では現在のフォルダを転送先の基準にする
 		if handle == pane.list {
 			let folder = &pane.tabs[pane.current].path;
 			let mut hit = cc::LVHITTESTINFO {
@@ -133,13 +141,13 @@ fn destination(ui: &Screen, handle: HWND, point: POINT) -> Option<PathBuf> {
 			// SAFETY: 同一スレッドで表示中の一覧へ同期照会の間だけ座標を渡す
 			let row =
 				unsafe { wm::SendMessageW(handle, cc::LVM_HITTEST, 0, &raw mut hit as isize) };
-			// フォルダ行へのドロップではその子階層をコピー先とする
+			// フォルダ行へのドロップではその子階層を転送先とする
 			if let Some(&index) = pane.order.get(row as usize)
 				&& pane.entries[index].is_dir
 			{
-				return Some(folder.join(&pane.entries[index].name));
+				return Some((folder.join(&pane.entries[index].name), true));
 			}
-			return Some(folder.clone());
+			return Some((folder.clone(), false));
 		}
 	}
 	None
@@ -193,7 +201,7 @@ impl Files {
 }
 
 //------------------------------------------------------------------------------
-/** UI スレッドで WM_DROPFILES を一度消費し、終了中や競合時は書き込みを開始しません */
+/** UI スレッドで WM_DROPFILES を一度消費し、ノート添付と一覧転送を振り分けます。終了中は書き込みません */
 //------------------------------------------------------------------------------
 pub(super) fn receive(
 	ui: &mut Screen,
@@ -207,12 +215,15 @@ pub(super) fn receive(
 	if closing || unsafe { Shell::DragQueryPoint(files.0, &mut point) } == 0 {
 		return Ok(());
 	}
+	if super::editor::drop_notes(ui, msg.hwnd, point.y, &files) {
+		return Ok(());
+	}
 	// 一覧外へのドロップは処理しない
-	let Some(folder) = destination(ui, msg.hwnd, point) else {
+	let Some((folder, direct)) = destination(ui, msg.hwnd, point) else {
 		return Ok(());
 	};
 	let t = ui.layout.language.labels();
-	// コピー先を変更する他のジョブとの競合を防ぐ
+	// 転送先を変更する他のジョブとの競合を防ぐ
 	if jobs.busy() || super::rename::busy(ui) {
 		return status::notice(ui, t.context_busy);
 	}
@@ -220,12 +231,12 @@ pub(super) fn receive(
 	let Some(paths) = files.paths() else {
 		return status::notice(ui, t.context_error);
 	};
-	// コピー元とコピー先の組み合わせを投入前に検証する
+	// コピー元と転送先の組み合わせを投入前に検証する
 	if paths
 		.iter()
 		.any(|p| p == &folder || p.parent() == Some(folder.as_path()))
 	{
 		return Ok(());
 	}
-	jobs.drop_copy(ui, paths, folder)
+	jobs.drop_files(ui, paths, folder, direct)
 }

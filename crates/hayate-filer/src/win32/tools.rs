@@ -2,7 +2,7 @@
 /*!
  * - ファイル: tools.rs
  * - 概要: ツールバー用の 16 ピクセルの操作アイコンを生成します
- * - バージョン: 01.08.01
+ * - バージョン: 01.13.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -113,8 +113,8 @@ const GLYPHS: [(Glyph, u32); 4] = [
 	),
 ];
 
-// 固定の分割操作に、配色切替とバスケットを加える
-const COUNT: usize = GLYPHS.len() + 2;
+// 固定の分割操作に、配色切替、バスケット、ノートを加える
+const COUNT: usize = GLYPHS.len() + 3;
 
 /// ボタンに貸し出したアイコンを所有します。ボタンの破棄後に解放します
 pub(super) struct Tools<const N: usize = COUNT> {
@@ -147,7 +147,7 @@ impl<const N: usize> Drop for Tools<N> {
  *
  * # Arguments
  *
- * - `buttons`: 左右分割、上下分割、ペイン追加、ペイン削除、配色切替、バスケットの順です。
+ * - `buttons`: 左右分割、上下分割、ペイン追加、ペイン削除、配色切替、バスケット、ノートの順です。
  *   呼び出し元と同じ UI スレッドに属する、標準のボタンコントロールを指定します
  *
  * # Returns
@@ -209,6 +209,24 @@ pub(super) fn attach(buttons: &[HWND]) -> io::Result<Tools> {
 		"..bb........bb..",
 		"...bbbbbbbbbb...",
 		"...bbbbbbbbbb...",
+		"................",
+	])?;
+	tools.icons[GLYPHS.len() + 2] = pictogram([
+		"................",
+		"...bbbbbbbbbbb..",
+		"..bbbbbbbbbyyb..",
+		"..bwbbbbbbbyyb..",
+		".kkkbbbbbbbyyb..",
+		"..bwbbbbbbbbbb..",
+		"..bwbbwwwwwwbb..",
+		".kkkbbbbbbbbbb..",
+		"..bwbbwwwwbbbb..",
+		"..bwbbbbbbbbbb..",
+		".kkkbbbbbbbbbb..",
+		"..bwbbbbbbbbbb..",
+		"..bbbbbbbbbbbb..",
+		"..bwwwwwwwwwwb..",
+		"...bbbbbbbbbbb..",
 		"................",
 	])?;
 	install(buttons, tools)
@@ -385,24 +403,140 @@ fn set_hints(tips: HWND, owner: HWND, items: &[(HWND, &'static str)], message: u
 	}
 }
 
+const EDIT: Glyph = [
+	b".........#..",
+	b"........###.",
+	b".......#####",
+	b"......#.###.",
+	b".....###.#..",
+	b"....#####...",
+	b"...#####....",
+	b"..#####.....",
+	b".#####......",
+	b".#..#.......",
+	b"#..#........",
+	b"###.........",
+];
+
+//------------------------------------------------------------------------------
+/** UI スレッドで Markdown の操作ボタンに透過アイコンを貸します。生成失敗時は以前の画像を保ちます */
+//------------------------------------------------------------------------------
+pub(super) fn markdown_icons(buttons: [HWND; 3]) -> io::Result<Tools<3>> {
+	const RELOAD: Glyph = [
+		b"...######...",
+		b"..########.#",
+		b".###....####",
+		b"###......###",
+		b"##......####",
+		b"##..........",
+		b"##..........",
+		b"##........##",
+		b"###......###",
+		b".###....###.",
+		b"..########..",
+		b"...######...",
+	];
+	let mut icons = Tools {
+		icons: [null_mut(); 3],
+	};
+	icons.icons[0] = pictogram([
+		"..rrrrrrrrr.....",
+		"..rwwwwwwwrr....",
+		"..rwwwwwwwrwr...",
+		"..rwwwwwwwrrrr..",
+		"..rwwwwwwwwwwr..",
+		".rrrrrrrrrrrrrr.",
+		".rwwwrwwrrwwwrr.",
+		".rwrwrwrwrwrrrr.",
+		".rwwwrwrwrwwrrr.",
+		".rwrrrwrwrwrrrr.",
+		".rwrrrwwrrwrrrr.",
+		".rrrrrrrrrrrrrr.",
+		"..rwwwwwwwwwwr..",
+		"..rwwwwwwwwwwr..",
+		"..rrrrrrrrrrrr..",
+		"................",
+	])?;
+	let (blue, green) = if super::theme::dark() {
+		(0xff85_bfff, 0xff70_d991)
+	} else {
+		(BLUE, GREEN)
+	};
+	icons.icons[1] = create(RELOAD, green, MARGIN)?;
+	icons.icons[2] = create(EDIT, blue, MARGIN)?;
+	install(&buttons, icons)
+}
+
+//------------------------------------------------------------------------------
+/** PDF ビューアーの上部ボタンに透過画像を貸します。失敗時は以前の画像に戻します */
+//------------------------------------------------------------------------------
+pub(super) fn pdf_icons(buttons: [HWND; 3], editing: bool) -> io::Result<Tools<3>> {
+	const DONE: Glyph = [
+		b"............",
+		b"..........#.",
+		b".........###",
+		b"........###.",
+		b".......###..",
+		b".#....###...",
+		b"###..###....",
+		b".######.....",
+		b"..####......",
+		b"...##.......",
+		b"............",
+		b"............",
+	];
+	const SPLIT: Glyph = [
+		b"............",
+		b"#####..#####",
+		b"#...#..#...#",
+		b"#...#..#...#",
+		b"#...#..#...#",
+		b"#...#..#...#",
+		b"#...#..#...#",
+		b"#...#..#...#",
+		b"#...#..#...#",
+		b"#...#..#...#",
+		b"#####..#####",
+		b"............",
+	];
+
+	let (blue, green, red) = if super::theme::dark() {
+		(0xff85_bfff, 0xff70_d991, 0xffff_9090)
+	} else {
+		(BLUE, GREEN, RED)
+	};
+	let mut icons = Tools {
+		icons: [null_mut(); 3],
+	};
+	icons.icons[0] = if editing {
+		create(DONE, green, MARGIN)?
+	} else {
+		create(EDIT, blue, MARGIN)?
+	};
+	icons.icons[1] = create(SPLIT, red, MARGIN)?;
+	const COPY: Glyph = [
+		b"########....",
+		b"#......#....",
+		b"#......#....",
+		b"#..########.",
+		b"#..#......#.",
+		b"#..#.####.#.",
+		b"#..#......#.",
+		b"####.####.#.",
+		b"...#......#.",
+		b"...#.####.#.",
+		b"...#......#.",
+		b"...########.",
+	];
+	icons.icons[2] = create(COPY, blue, MARGIN)?;
+
+	install(&buttons, icons)
+}
+
 //------------------------------------------------------------------------------
 /** UI スレッドで作業・同期セットの順に追加、更新、最後に実行の画像を設定します。失敗時は元の画像を維持します */
 //------------------------------------------------------------------------------
 pub(super) fn set_icons(buttons: [HWND; 5]) -> io::Result<Tools<5>> {
-	const EDIT: Glyph = [
-		b".........#..",
-		b"........###.",
-		b".......#####",
-		b"......#.###.",
-		b".....###.#..",
-		b"....#####...",
-		b"...#####....",
-		b"..#####.....",
-		b".#####......",
-		b".#..#.......",
-		b"#..#........",
-		b"###.........",
-	];
 	const RUN: Glyph = [
 		b"..#.........",
 		b"..###.......",

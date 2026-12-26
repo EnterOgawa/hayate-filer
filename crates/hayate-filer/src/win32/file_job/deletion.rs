@@ -2,7 +2,7 @@
 /*!
  * - ファイル: deletion.rs
  * - 概要: 削除先を判定し、ごみ箱への移動と確認済みの完全削除を行います
- * - バージョン: 01.04.03
+ * - バージョン: 01.07.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -18,16 +18,71 @@
  *
  */
 
+mod force;
+pub(super) use force::prompt;
+
+/// 削除を止めた理由です
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Issue {
+	/// 既存の読み取り専用属性
+	ReadOnly,
+	/// 開いているアプリによる共有違反
+	Locked,
+}
+/// UI から専用 STA に返す回答です
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Answer {
+	/// 以降を中止
+	Cancel,
+	/// 今の項目だけ承認
+	Once,
+	/// 同一操作の読み取り専用項目も承認
+	All,
+}
+/// 削除ワーカーから UI に問い合わせる窓口です
+pub(super) type Ask<'a> = dyn Fn(&Path, Issue) -> Answer + 'a;
+
+//------------------------------------------------------------------------------
+/** OS が共有違反またはロック違反を返した場合だけ再試行します。拒否時は後続項目も残します */
+//------------------------------------------------------------------------------
+fn retry<T>(
+	path: &Path,
+	ask: &Ask<'_>,
+	mut action: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+	loop {
+		match action() {
+			Err(e) if matches!(e.raw_os_error(), Some(32 | 33 | 1224)) => {
+				if ask(path, Issue::Locked) != Answer::Once {
+					return Err(io::ErrorKind::Interrupted.into());
+				}
+			}
+			result => return result,
+		}
+	}
+}
+
+//------------------------------------------------------------------------------
+/** ロック中も実体を特定できる場合だけ再試行を許し、同名への差し替えを検出します */
+//------------------------------------------------------------------------------
+fn reserve(path: &Path, ask: &Ask<'_>) -> io::Result<(File, Identity)> {
+	match Identity::open(path, true) {
+		Err(e) if matches!(e.raw_os_error(), Some(32 | 33 | 1224)) => {
+			let (guard, id) = Identity::open(path, false)?;
+			let file = retry(path, ask, || id.verify(path, true))?;
+			drop(guard);
+			Ok((file, id))
+		}
+		result => result,
+	}
+}
+
 use super::super::{Screen, recycle, shell_menu, workset_dialog};
 use std::{
 	ffi::OsString,
 	fs::{self, File},
 	io,
-	os::windows::{
-		ffi::OsStringExt,
-		fs::{MetadataExt, OpenOptionsExt},
-		io::AsRawHandle,
-	},
+	os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle},
 	path::{Component, Path, PathBuf, Prefix},
 };
 use windows_sys::Win32::{
@@ -240,16 +295,17 @@ fn resolve(
 }
 
 impl Plan {
+
 	//------------------------------------------------------------------------------
-	/** ワーカーで paths と削除の操作番号 id を受け、確認前に実体を記録します。失敗・取消時は変更しません */
+	/** 専用 STA で選択を固定します。ローカル Del の予約で共有違反のときだけ ask で再試行を確認します */
 	//------------------------------------------------------------------------------
-	pub(super) fn prepare(paths: Vec<PathBuf>, id: usize) -> io::Result<Self> {
+	pub(super) fn prepare_with(paths: Vec<PathBuf>, id: usize, ask: &Ask<'_>) -> io::Result<Self> {
 		let remote = resolve(&paths, mapping)?;
 		// 確認不要の Del は識別と予約用ハンドルの取得を一度に済ませる
 		let selection = if id == super::DELETE_KEY && remote.is_none() {
 			let files = paths
 				.iter()
-				.map(|path| Identity::open(path, true))
+				.map(|path| reserve(path, ask))
 				.collect::<io::Result<_>>()?;
 			Selection::Immediate(files)
 		} else {
@@ -268,6 +324,7 @@ impl Plan {
 		Ok(Self {
 			paths,
 			remote,
+
 			permanent: id == super::PERMANENT,
 			selection,
 		})
@@ -289,6 +346,7 @@ impl Plan {
 		};
 		Ok(Self {
 			paths: vec![path],
+
 			remote,
 			permanent,
 			selection: Selection::Identified(vec![identity]),
@@ -303,7 +361,7 @@ impl Plan {
 	}
 
 	//------------------------------------------------------------------------------
-	/** Shift+Delete からの依頼かを返します */
+	/** ごみ箱を経由しない明示的な削除依頼かを返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn permanent(&self) -> bool {
 		self.permanent
@@ -359,9 +417,9 @@ impl Plan {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 専用 STA で確認済みの全件を再照合し、全件成功時だけ元のパスを返します。部分完了は戻しません */
+	/** 確認済みの操作を専用 STA で続行します。ask の取消時は完了分を残し後続を中止します */
 	//------------------------------------------------------------------------------
-	pub(super) fn run(self) -> io::Result<Vec<PathBuf>> {
+	pub(super) fn run_with(self, ask: &Ask<'_>) -> io::Result<Vec<PathBuf>> {
 		// ローカル Del は同じワーカーで確保した全件をそのまま引き渡す
 		let identities = match self.selection {
 			Selection::Immediate(files) => {
@@ -377,21 +435,23 @@ impl Plan {
 		// 共有は再割り当てを検出し、検査済みの UNC 名だけを使用する
 		if let Some(folder) = self.remote {
 			let paths = targets(&self.paths, &folder, mapping)?;
-			remove(&paths, &identities)?;
+			remove(&paths, &identities, ask)?;
 		// 明示的な完全削除ではドライブの種別も再確認する
 		} else if self.permanent {
 			// 確認がローカル向けだった場合は共有の項目に触れない
 			if resolve(&self.paths, mapping)?.is_some() {
 				return Err(io::ErrorKind::NotConnected.into());
 			}
-			remove(&self.paths, &identities)?;
+			remove(&self.paths, &identities, ask)?;
 		} else {
 			// 途中で識別できない項目があれば、確保済みの全件を閉じてシェルには渡さない
 			let files = self
 				.paths
 				.iter()
 				.zip(identities)
-				.map(|(path, identity)| Ok((identity.verify(path, true)?, identity)))
+				.map(|(path, identity)| {
+					Ok((retry(path, ask, || identity.verify(path, true))?, identity))
+				})
 				.collect::<io::Result<_>>()?;
 			recycle::run(&self.paths, files)?;
 		}
@@ -423,60 +483,39 @@ fn targets(
 
 //------------------------------------------------------------------------------
 /**
- * 改名を防いだ通常フォルダ path の子だけを削除します。再解析ポイントのリンク先は残します。
- * 途中失敗時には親と未処理の子を残し、完了済みの削除は戻しません
+ * ワーカーで選択順の paths と承認済みの identities を全件照合してから完全削除します。
+ * 不一致時は開始せず、実行中の差し替えや失敗では当該項目以降の削除を中止します
  */
 //------------------------------------------------------------------------------
-fn empty_directory(path: &Path) -> io::Result<()> {
-	// 親自体の削除は照合済みハンドルで行い、パスによる再帰削除の起点を子に限定する
-	for child in fs::read_dir(path)? {
-		let child = child?;
-		let attributes = child.metadata()?.file_attributes();
-		// ファイルはリンクを含めてその項目だけを削除する
-		if attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
-			fs::remove_file(child.path())?;
-		// ジャンクションなどの配下へ進まない
-		} else if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			fs::remove_dir(child.path())?;
-		} else {
-			fs::remove_dir_all(child.path())?;
-		}
+fn remove(paths: &[PathBuf], identities: &[Identity], ask: &Ask<'_>) -> io::Result<()> {
+	for (path, expected) in paths.iter().zip(identities).skip(1) {
+		expected.verify(path, false)?;
+	}
+	// 今回すべての承認はこの選択範囲の読み取り専用だけに適用する
+	let mut all = false;
+	for (path, expected) in paths.iter().zip(identities) {
+		force::tree(path, expected, &mut all, ask)?;
 	}
 	Ok(())
 }
 
 //------------------------------------------------------------------------------
-/**
- * ワーカーで選択順の paths と承認済みの identities を全件照合してから完全削除します。
- * 不一致時は開始せず、実行中の差し替えや失敗では当該項目以降の削除を中止します
- */
+/** 改名を禁止したハンドルで削除を予約し、失敗した場合は OS のエラーを返します */
 //------------------------------------------------------------------------------
-fn remove(paths: &[PathBuf], identities: &[Identity]) -> io::Result<()> {
-	// 後続の差し替えも変更前に検出する。先頭はこの直後の削除用ハンドルで一度だけ照合する
-	for (path, expected) in paths.iter().zip(identities).skip(1) {
-		expected.verify(path, false)?;
-	}
-	// 多数選択時も共有上の削除ハンドルは一件ずつ開き、照合から削除まで保持する
-	for (path, expected) in paths.iter().zip(identities) {
-		let file = expected.verify(path, true)?;
-		// 通常フォルダだけを列挙し、再解析ポイントは開いたリンク自体だけを削除する
-		if expected.kind == FILE_ATTRIBUTE_DIRECTORY {
-			empty_directory(path)?;
-		}
-		let info = win::FILE_DISPOSITION_INFO { DeleteFile: true };
-		// SAFETY: DELETE 権限を持つ照合済みのハンドルと初期化済みの構造体全体を同期的に貸す
-		let result = unsafe {
-			win::SetFileInformationByHandle(
-				file.as_raw_handle(),
-				win::FileDispositionInfo,
-				(&raw const info).cast(),
-				size_of::<win::FILE_DISPOSITION_INFO>() as u32,
-			)
-		};
-		// ハンドルによる削除失敗時に同名のパスで再実行しない
-		if result == 0 {
-			return Err(io::Error::last_os_error());
-		}
+fn dispose(file: &File) -> io::Result<()> {
+	let info = win::FILE_DISPOSITION_INFO { DeleteFile: true };
+	// SAFETY: DELETE 権限を持つ照合済みのハンドルと初期化済みの構造体全体を同期的に貸す
+	let result = unsafe {
+		win::SetFileInformationByHandle(
+			file.as_raw_handle(),
+			win::FileDispositionInfo,
+			(&raw const info).cast(),
+			size_of::<win::FILE_DISPOSITION_INFO>() as u32,
+		)
+	};
+	// ハンドルによる削除失敗時に同名のパスで再実行しない
+	if result == 0 {
+		return Err(io::Error::last_os_error());
 	}
 	Ok(())
 }

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: storage.rs
  * - 概要: テキスト編集ワーカーで原本の行範囲と編集した行を管理します
- * - バージョン: 01.05.02
+ * - バージョン: 01.06.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -73,6 +73,8 @@ pub(in crate::win32) struct Document {
 	syntax: Vec<Highlighter>,
 	/// カーソル移動だけで直前のページを再読込しないための先頭行と状態です
 	top: Option<(usize, Highlighter)>,
+	/// 画像配置を再確認する論理行です。初回のみ全体を走査します
+	pub(super) layout_changes: Option<Range<usize>>,
 }
 
 impl Document {
@@ -134,6 +136,7 @@ impl Document {
 				Vec::new()
 			},
 			top: None,
+			layout_changes: Some(0..index.lines),
 			source: Source::new(file, index),
 			pieces: BTreeMap::from([(0, Piece::Original(0))]),
 		})
@@ -311,6 +314,15 @@ impl Document {
 		}
 		self.pieces.extend(inserted);
 		self.lines = total;
+		// 行数の変化で後続の行番号がずれた場合だけ末尾まで無効にする
+		let end = if count == range.len() {
+			range.start + count
+		} else {
+			usize::MAX
+		};
+		let changes = self.layout_changes.get_or_insert(range.start..end);
+		changes.start = changes.start.min(range.start);
+		changes.end = changes.end.max(end);
 		// 変更開始行の先頭までは同一。行数が変わらない編集でも後続のコメント状態は変わり得る
 		self.syntax.truncate(range.start / SYNTAX_STEP + 1);
 		// 変更行より後の表示位置に保存した解析状態は再利用しない

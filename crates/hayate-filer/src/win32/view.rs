@@ -2,7 +2,7 @@
 /*!
  * - ファイル: view.rs
  * - 概要: Win32 の標準部品を生成し、共通表示と配置を更新します
- * - バージョン: 01.50.02
+ * - バージョン: 01.52.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: Windows 版の基本表示用。
  */
 //------------------------------------------------------------------------------
 
@@ -82,7 +84,10 @@ pub(super) fn create(
 	];
 	let tools: Vec<_> = toolbar(layout.language)[4..]
 		.iter()
-		.chain(std::iter::once(&(super::toolbox::BASKET, t.basket_title)))
+		.chain(&[
+			(super::toolbox::BASKET, t.basket_title),
+			(super::toolbox::OPEN_NOTES, "Hayate Notes"),
+		])
 		.map(|&(id, _)| {
 			// 全てアイコン表示とし、方向は選択状態を持つラジオボタンにする
 			if id <= 6 {
@@ -111,7 +116,10 @@ pub(super) fn create(
 			}
 		})
 		.collect::<io::Result<_>>()?;
-	let basket_hint = tools::hints(bands.tools, &[(tools[5], t.basket_title)]);
+	let basket_hint = tools::hints(
+		bands.tools,
+		&[(tools[5], t.basket_title), (tools[6], "Hayate Notes")],
+	);
 	let base64 = frame::child_of(
 		&frame,
 		bands.tools,
@@ -219,6 +227,7 @@ pub(super) fn create(
 			check(wm::SetWindowTextW(tools[3], w!("−")))?;
 			check(wm::SetWindowTextW(tools[4], w!("☾")))?;
 			check(wm::SetWindowTextW(tools[5], w!("+")))?;
+			check(wm::SetWindowTextW(tools[6], w!("N")))?;
 		}
 	}
 	super::theme::sync(tools[4]);
@@ -695,7 +704,7 @@ pub(super) fn translate(ui: &Screen) -> io::Result<()> {
 	tools::update_hints(
 		ui.basket_hint,
 		ui.bands.tools,
-		&[(ui.tools[5], t.basket_title)],
+		&[(ui.tools[5], t.basket_title), (ui.tools[6], "Hayate Notes")],
 	);
 	// 既存の子に文字列だけを再設定し、画像を保持する
 	for (control, label) in ui.labels.iter().zip([t.address, t.drives, t.folders]) {
@@ -713,7 +722,7 @@ pub(super) fn translate(ui: &Screen) -> io::Result<()> {
 //------------------------------------------------------------------------------
 /** 現在のプロセスの昇格状態を照会します。取得できない場合は管理者と表示しません */
 //------------------------------------------------------------------------------
-fn elevated() -> bool {
+pub(super) fn elevated() -> bool {
 	use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 	use windows_sys::Win32::{Security as sec, System::Threading as thread};
 	let mut raw = std::ptr::null_mut();

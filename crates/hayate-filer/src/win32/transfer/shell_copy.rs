@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: shell_copy.rs
- * - 概要: 確定済みのパスを専用 STA で Windows のコピーに引き継ぎます
- * - バージョン: 01.00.03
+ * - 概要: 確定済みのパスを専用 STA で Windows の転送に引き継ぎます
+ * - バージョン: 01.01.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -48,14 +48,18 @@ struct OperationTable {
 	unknown: IUnknown_Vtbl,
 	/// Advise と Unadvise
 	advise: [*const c_void; 2],
-	/// コピー全体の方針を設定します
+	/// 転送全体の方針を設定します
 	set_flags: unsafe extern "system" fn(Raw, u32) -> HRESULT,
 	/// SetProgressMessage から SetProperties まで
 	progress: [*const c_void; 3],
 	/// Windows の確認画面と進捗の所有者を指定します
 	set_owner: unsafe extern "system" fn(Raw, HWND) -> HRESULT,
-	/// ApplyPropertiesToItem から MoveItems まで
-	other_operations: [*const c_void; 6],
+	/// ApplyPropertiesToItem から RenameItems まで
+	other_operations: [*const c_void; 4],
+	/// 同じローカルドライブ内で一項目の移動を予約します
+	move_item: unsafe extern "system" fn(Raw, Raw, Raw, PCWSTR, Raw) -> HRESULT,
+	/// MoveItems は使用しません
+	move_items: *const c_void,
 	/// 元の一項目を指定のフォルダへコピーするよう予約します
 	copy_item: unsafe extern "system" fn(Raw, Raw, Raw, PCWSTR, Raw) -> HRESULT,
 	/// CopyItems から NewItem まで
@@ -104,16 +108,17 @@ fn item(path: &Path) -> io::Result<Interface<IUnknown_Vtbl>> {
 
 //------------------------------------------------------------------------------
 /**
- * OLE 初期化済みの専用 STA で、sources の全項目を固定した destination へコピーします。
+ * OLE 初期化済みの専用 STA で、sources の全項目を固定した destination へ moving が真なら移動し、偽ならコピーします。
  * owner はシェルの確認・進捗画面の所有者です。全項目の予約が成功してから一度だけ実行し、
  * 予約前の不正パスや宛先への再帰を拒否します。実行中の失敗や中止では完了済みの出力が残り、
- * 元の項目は維持されます。操作と各シェル項目の参照は同じ STA で解放します
+ * 未処理の項目は元に残ります。操作と各シェル項目の参照は同じ STA で解放します
  */
 //------------------------------------------------------------------------------
-pub(in crate::win32) fn shell_copy(
+pub(in crate::win32) fn shell_transfer(
 	sources: &[PathBuf],
 	destination: &Path,
 	owner: HWND,
+	moving: bool,
 ) -> io::Result<()> {
 	// 対象のない操作をシェルに予約しない
 	if sources.is_empty() {
@@ -142,9 +147,10 @@ pub(in crate::win32) fn shell_copy(
 	let mut flags =
 		shell::FOF_NO_CONNECTED_ELEMENTS | shell::FOF_NOERRORUI | shell::FOFX_EARLYFAILURE;
 	// 全件が同じ場所への複製である場合だけ自動採番を許す
-	if sources
-		.iter()
-		.all(|source| source.parent() == Some(destination))
+	if !moving
+		&& sources
+			.iter()
+			.all(|source| source.parent() == Some(destination))
 	{
 		// 同じフォルダへの複製だけに連番を許し、別フォルダで競合したら標準の確認に従う
 		flags |= shell::FOF_RENAMEONCOLLISION;
@@ -155,17 +161,23 @@ pub(in crate::win32) fn shell_copy(
 		check((table.set_owner)(operation.raw(), owner))?;
 	}
 	// 開始時のパスを順に検査し、一件でも予約できなければ全体を実行しない
+	let schedule = if moving {
+		table.move_item
+	} else {
+		table.copy_item
+	};
 	for path in sources {
 		let source = item(path)?;
 		// 出力名のない項目とコピー元配下への再帰的な複製を拒否する
-		if path.file_name().is_none()
+		if (moving && path.parent() == Some(destination))
+			|| path.file_name().is_none()
 			|| (path.metadata()?.is_dir() && resolved.starts_with(path.canonicalize()?))
 		{
 			return Err(io::ErrorKind::InvalidInput.into());
 		}
 		// SAFETY: 同じ STA で取得した元と宛先を借用する。変更名や通知先は指定しない
 		check(unsafe {
-			(table.copy_item)(
+			schedule(
 				operation.raw(),
 				source.raw(),
 				target.raw(),

@@ -6,7 +6,7 @@
 
 ## 日本語
 
-最終更新日 2026年12月24日
+最終更新日 2026年12月26日
 
 このポリシーは、EnterSystem Co., Ltd.（以下「当社」）が提供する Windows 版 HayateFiler に適用されます。
 
@@ -17,6 +17,10 @@ HayateFiler はアカウント登録なしで使えます。ファイルの閲�
 - **設定と履歴**　次回も同じ環境で使えるよう、表示設定、ロックしたタブ、お気に入り、作業セット、同期先、接続履歴などを Windows ユーザーごとに `%LOCALAPPDATA%\HayateFiler` に保存します。フォルダのパス、ホスト名、ユーザー名などが含まれる場合があります。
 - **接続情報**　保存を選んだパスワードや SSH 秘密鍵のパスフレーズは、Windows のデータ保護機能（DPAPI）で暗号化し、上記フォルダ内の `ftp-passwords` に保存します。秘密鍵はファイルの場所を登録します。Windows アカウントを共有する場合は、他の利用者も保存済みの認証情報を使える可能性があります。
 - **作業用データ**　書庫内のファイルを開くと、一時ファイルが作成されます。PDF 表示や HTML プレビューに使用する Microsoft Edge WebView2 は、キャッシュなどを PC に保存する場合があります。コピーした内容は Windows のクリップボード設定に応じて履歴に残ったり、他の端末と同期されたりする場合があります。
+
+### Hayate Notes（試用版）
+
+ノートの本文、画像、添付ファイル、OneNote から取り込んだ内容は、選択した同期フォルダに保存されます。OneDrive、Google Drive、Dropbox の同期アプリを使うと、各サービスの設定に従って内容が同期されます。共有相手は、アクセス権に応じて添付ファイルやノート内のごみ箱も閲覧できる場合があります。共有前にフォルダの内容とアクセス権を確認してください。
 
 ### 外部との通信
 
@@ -40,7 +44,7 @@ HayateFiler はアカウント登録なしで使えます。ファイルの閲�
 
 ## English
 
-Last updated December 24, 2026
+Last updated December 26, 2026
 
 This policy applies to HayateFiler for Windows, provided by EnterSystem Co., Ltd. (“we”).
 
@@ -51,6 +55,10 @@ HayateFiler requires no app account. Your PC handles file viewing, editing, sear
 - **Settings and history.** To restore your workspace, HayateFiler saves display preferences, locked tabs, favorites, worksets, sync destinations and connection history in `%LOCALAPPDATA%\HayateFiler` for each Windows user. These records may include folder paths, hostnames and usernames.
 - **Credentials.** If you choose to save passwords or SSH key passphrases, HayateFiler encrypts them using Windows Data Protection API (DPAPI) and stores them in the `ftp-passwords` subfolder. It records the path to your private key file. Anyone sharing your Windows account may be able to use your saved credentials.
 - **Working data.** Opening a file inside an archive creates a temporary copy. Microsoft Edge WebView2, used for PDF viewing and HTML previews, may store cached data on your PC. Depending on your Windows clipboard settings, copied content may remain in clipboard history or sync to other devices.
+
+### Hayate Notes (preview)
+
+Notes, images, attachments and content imported from OneNote are stored in the sync folder you select. The OneDrive, Google Drive or Dropbox desktop app syncs that folder according to your settings. People with access to the folder may also have access to attachments and the notebook’s trash. Review the folder contents and permissions before sharing.
 
 ### Network connections
 

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: activate.rs
  * - 概要: ファイルの種類から開く方法を決定します
- * - バージョン: 01.09.00
+ * - バージョン: 01.10.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -29,14 +29,15 @@ use windows_sys::Win32::{
 };
 
 use super::{
-	Screen, archive, archive_dialog,
-	file_job::{Jobs, OPEN, Request},
-	list, markdown, pdf_viewer, rename, status, viewer,
+	Screen, archive, archive_dialog, file_job::Jobs, list, markdown, pdf_viewer, rename, status,
+	viewer,
 };
 
 /// ファイルを表示する担当です
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Handler {
+	/// 作業スレッドで判定した編集対象です
+	Text,
 	/// 内容の閲覧と選択コピーに対応する書庫です
 	Archive,
 	/// アプリ内で閲覧する画像です
@@ -86,6 +87,67 @@ pub(super) fn handler(path: &Path) -> Handler {
 	} else {
 		Handler::Associated
 	}
+}
+
+//------------------------------------------------------------------------------
+/** 一覧で内容判定が必要な形式を選びます。TS はソースと動画で拡張子が共通です */
+//------------------------------------------------------------------------------
+pub(super) fn needs_probe(path: &Path, kind: Handler) -> bool {
+	kind == Handler::Associated
+		|| (kind == Handler::Media
+			&& path
+				.extension()
+				.is_some_and(|s| s.eq_ignore_ascii_case("ts") || s.eq_ignore_ascii_case("mts")))
+}
+
+//------------------------------------------------------------------------------
+/** 作業スレッドで先頭の最大 8 KiB を調べます。既知のスクリプトは復号の可否にかかわらず実行しません */
+//------------------------------------------------------------------------------
+pub(super) fn resolve(path: &Path) -> io::Result<Handler> {
+	use std::io::Read;
+	let kind = handler(path);
+	if !needs_probe(path, kind) {
+		return Ok(kind);
+	}
+	let ext = path
+		.extension()
+		.unwrap_or_default()
+		.to_string_lossy()
+		.to_ascii_lowercase();
+	if [
+		"txt", "log", "csv", "tsv", "glsl", "vert", "frag", "geom", "tesc", "tese", "comp", "hlsl",
+		"wgsl", "java", "rs", "c", "cpp", "h", "hpp", "cs", "xml", "json", "ini", "toml", "yaml",
+		"yml", "css", "sql", "go", "kt", "sh", "bash", "zsh", "fish", "bat", "cmd", "ps1", "psm1",
+		"psd1", "vbs", "vbe", "wsf", "wsh", "hta", "reg", "js", "jse", "mjs", "cjs", "py", "pyw",
+		"rb", "pl", "php", "lua", "ahk", "au3",
+	]
+	.contains(&ext.as_str())
+	{
+		return Ok(Handler::Text);
+	}
+	// Windows のバイナリと書式付き文書は先頭に文字列が並ぶ場合もある
+	if [
+		"exe", "com", "dll", "msi", "lnk", "scr", "sys", "rtf", "doc", "docx", "xls", "xlsx",
+		"ppt", "pptx", "odt", "ods", "odp",
+	]
+	.contains(&ext.as_str())
+	{
+		return Ok(kind);
+	}
+	const LIMIT: usize = 8192;
+	let mut sample = Vec::with_capacity(LIMIT + 1);
+	std::fs::File::open(path)?
+		.take((LIMIT + 1) as u64)
+		.read_to_end(&mut sample)?;
+	let more = sample.len() > LIMIT;
+	sample.truncate(LIMIT);
+	// 全体を読めた場合は末尾の不正バイトを除外しない。途中なら分断された多バイト文字だけを考慮する
+	for trim in 0..=if more { 3 } else { 0 } {
+		if super::compare::text::decode(&sample[..sample.len() - trim], 0).is_some() {
+			return Ok(Handler::Text);
+		}
+	}
+	Ok(kind)
 }
 
 //------------------------------------------------------------------------------
@@ -143,7 +205,11 @@ pub(super) fn file(
 	if super::html_editor::route(ui, &path) {
 		return Ok(());
 	}
-	match handler(&path) {
+	let kind = handler(&path);
+	if needs_probe(&path, kind) {
+		return (if transferring { opening } else { jobs }).open_document(ui, path);
+	}
+	match kind {
 		Handler::Html => match super::html_editor::open(ui, path) {
 			Ok(()) => Ok(()),
 			Err(_) => status::notice(ui, labels.html_failed),
@@ -166,18 +232,7 @@ pub(super) fn file(
 			Ok(()) => Ok(()),
 			Err(_) => status::notice(ui, labels.viewer_failed),
 		},
-		// 貼り付け中の起動要求には別の受付先を使う
-		Handler::Associated => (if transferring { opening } else { jobs }).submit(
-			ui,
-			Request {
-				id: OPEN,
-				paths: vec![path],
-				point: POINT::default(),
-				zip: ui.zip,
-				members: Vec::new(),
-				sequence: 0,
-			},
-		),
+		Handler::Text | Handler::Associated => unreachable!(),
 	}
 }
 
