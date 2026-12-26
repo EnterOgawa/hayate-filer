@@ -2,7 +2,7 @@
 /*!
  * - ファイル: dialog.rs
  * - 概要: 表の作成とセルの編集
- * - バージョン: 01.00.00
+ * - バージョン: 01.06.01
  * - 作成日: 2026/12/25
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -18,7 +18,7 @@
 
 use super::*;
 use crate::win32::{
-	editor::{Action, Click, clipboard, grid},
+	editor::{Action, Click, Editor, clipboard, dispatch, grid},
 	keys, theme,
 	workset_dialog::with_modal_owner,
 };
@@ -28,83 +28,693 @@ use windows_sys::Win32::{
 	Graphics::Gdi as g,
 };
 
+/// 親の本文が子 HWND を所有し、ページと元の表を固定してセルを編集します
+pub(in crate::win32::editor) struct Inline {
+	/// 本文に重ねる複数行入力欄です
+	field: HWND,
+	/// 編集を開始したページです
+	path: PathBuf,
+	/// 表の論理行です
+	row: usize,
+	/// 行優先のセル番号です
+	index: usize,
+	/// セル座標で追跡する連続クリックです
+	click: Option<Click>,
+	/// 高精度ホイールの一目盛り未満の入力です
+	wheel: i32,
+	/// 画面外へ出た際に本文へ預けたフォーカスを復帰させます
+	restore_focus: bool,
+	/// 直前に確定したセルを含む表です
+	table: Table,
+}
+
 //------------------------------------------------------------------------------
-/** Notes 本文の表を選択し、ダブルクリックまたは新規作成時だけ編集画面を開きます */
+/** 本文の現在の描画位置に入力欄を合わせます。対象ページの変更や画面外では偽を返します */
+//------------------------------------------------------------------------------
+fn position(e: &Editor, cell: &Inline) -> bool {
+	if !e.view.pages.first().is_some_and(|p| p.path == cell.path) {
+		return false;
+	}
+	let body = e.win.h(0);
+	let Some(r) = grid::cell_rect(body, cell.row, cell.index) else {
+		return false;
+	};
+	// SAFETY: 同じ UI スレッドの本文とその子を使い、本文の書体を借用してセル内に配置する
+	unsafe {
+		let font = wm::SendMessageW(body, wm::WM_GETFONT, 0, 0);
+		if wm::SendMessageW(cell.field, wm::WM_GETFONT, 0, 0) != font {
+			wm::SendMessageW(cell.field, wm::WM_SETFONT, font as usize, 0);
+		}
+		wm::SetWindowPos(
+			cell.field,
+			wm::HWND_TOP,
+			r.left,
+			r.top,
+			r.right - r.left,
+			r.bottom - r.top,
+			wm::SWP_NOACTIVATE | wm::SWP_SHOWWINDOW,
+		) != 0
+	}
+}
+
+//------------------------------------------------------------------------------
+/** セルの文字を読み込み、全体が表示できる場合に限って入力を開始します */
+//------------------------------------------------------------------------------
+fn load(e: &Editor, cell: &Inline) -> bool {
+	let value = cell.table.cells[cell.index].text.replace('\n', "\r\n");
+	set(cell.field, &value);
+	if text(cell.field) != value || !position(e, cell) {
+		return false;
+	}
+	focus(cell.field, false);
+	true
+}
+
+/// 本文の罫線やホバーの赤線と区別する編集枠の太さです
+const EDIT_BORDER: i32 = 3;
+
+//------------------------------------------------------------------------------
+/**
+ * セル欄の文字領域の外に配色に応じた太枠を確保し、標準処理のカーソル位置を保って Windows の設定と本文の幅の大きい方を使います
+ *
+ * # Safety
+ *
+ * UI スレッドで登録した子 EDIT のサブクラス通知だけを受け取り、カーソルの移動と破棄は EDIT に任せます
+ */
+//------------------------------------------------------------------------------
+unsafe extern "system" fn cell_proc(
+	h: HWND,
+	msg: u32,
+	wp: usize,
+	lp: isize,
+	_: usize,
+	_: usize,
+) -> isize {
+	// SAFETY: 受け取った引数のまま後続の手続きへ一度だけ渡し、フォーカスを得た自分のカーソルだけを更新する
+	unsafe {
+		// WM_NCCALCSIZE はどちらの形式も先頭が提案矩形。文字やキャレットに枠を重ねない
+		if msg == wm::WM_NCCALCSIZE && lp != 0 {
+			// SAFETY: 通知中だけ有効な RECT または NCCALCSIZE_PARAMS の先頭の RECT を更新する
+			let r = &mut *(lp as *mut RECT);
+			let inset = EDIT_BORDER.min(
+				(r.right - r.left)
+					.min(r.bottom - r.top)
+					.saturating_sub(1)
+					.max(0)
+					/ 2,
+			);
+			g::InflateRect(r, -inset, -inset);
+			return 0;
+		}
+		let result = Shell::DefSubclassProc(h, msg, wp, lp);
+		// 標準の外枠だけを上描きし、クライアント領域の文字や選択色には触れない
+		if msg == wm::WM_NCPAINT {
+			let mut rect = RECT::default();
+			if wm::GetWindowRect(h, &mut rect) != 0 {
+				let dc = g::GetWindowDC(h);
+				if !dc.is_null() {
+					rect.right -= rect.left;
+					rect.bottom -= rect.top;
+					rect.left = 0;
+					rect.top = 0;
+					let old =
+						g::SetDCBrushColor(dc, if theme::dark() { 0x9aff43 } else { 0x448300 });
+					let brush = g::GetStockObject(g::DC_BRUSH);
+					for _ in 0..EDIT_BORDER {
+						g::FrameRect(dc, &rect, brush);
+						g::InflateRect(&mut rect, -1, -1);
+					}
+					g::SetDCBrushColor(dc, old);
+					g::ReleaseDC(h, dc);
+				}
+			}
+		}
+		if matches!(msg, wm::WM_SETFOCUS | wm::WM_SETFONT) && kb::GetFocus() == h {
+			let mut pos = POINT::default();
+			let mut width = 0u32;
+			let height = grid::units(h, 16).0;
+			if wm::GetCaretPos(&mut pos) != 0
+				&& wm::SystemParametersInfoW(wm::SPI_GETCARETWIDTH, 0, (&raw mut width).cast(), 0)
+					!= 0
+				&& (width as i32) < grid::caret_width(height)
+				&& wm::CreateCaret(h, null_mut(), grid::caret_width(height), height) != 0
+			{
+				wm::SetCaretPos(pos.x, pos.y);
+				wm::ShowCaret(h);
+			}
+		}
+		result
+	}
+}
+
+//------------------------------------------------------------------------------
+/** UI の本文に一つだけ編集欄を作ります。初期化に失敗したときは文書を変更しません */
+//------------------------------------------------------------------------------
+fn begin(e: &mut Editor, row: usize, index: usize, table: Table) -> io::Result<()> {
+	let Some(page) = e.view.pages.first() else {
+		return Ok(());
+	};
+	if !page.writable || index >= table.cells.len() || e.cell.is_some() {
+		return Ok(());
+	}
+	let field = frame::child_of(
+		&e.win.frame,
+		e.win.h(0),
+		w!("EDIT"),
+		"",
+		wm::WS_BORDER
+			| (wm::ES_MULTILINE | wm::ES_WANTRETURN | wm::ES_AUTOVSCROLL | wm::ES_NOHIDESEL) as u32,
+		9261,
+	)?;
+	// SAFETY: 作成した複数行欄に上限を文字数で設定する
+	unsafe {
+		// 子の寿命に限定し、登録できなければ標準のカーソルを使う
+		Shell::SetWindowSubclass(field, Some(cell_proc), 1, 0);
+		wm::SendMessageW(field, 0xc5, 8 * 1024 * 1024, 0);
+	}
+	let cell = Inline {
+		click: None,
+		wheel: 0,
+		restore_focus: false,
+		field,
+		path: page.path.clone(),
+		row,
+		index,
+		table,
+	};
+	e.click = None;
+	if !load(e, &cell) {
+		// SAFETY: 作成したばかりで親が生存する子を破棄する
+		unsafe {
+			wm::DestroyWindow(field);
+		}
+		return Err(io::Error::other("セル全体が見える位置で編集してください。"));
+	}
+	e.cell = Some(cell);
+	Ok(())
+}
+
+//------------------------------------------------------------------------------
+/** 編集中のセルだけを反映し、以前の内容を使ってワーカー側で競合を検出します */
+//------------------------------------------------------------------------------
+fn apply(e: &mut Editor, cell: &mut Inline) {
+	let value = text(cell.field).replace("\r\n", "\n");
+	if cell.table.cells[cell.index].text == value {
+		return;
+	}
+	let original = Some((cell.row, cell.table.encode()));
+	cell.table.cells[cell.index].text = value;
+	e.send(Action::NoteTable(Box::new(Edit {
+		original,
+		table: cell.table.clone(),
+	})));
+}
+
+//------------------------------------------------------------------------------
+/** 同じ表の次のセルに移り、表示領域外では直前の入力を確定して本文へ戻します */
+//------------------------------------------------------------------------------
+fn move_to(e: &mut Editor, index: usize) {
+	let Some(mut cell) = e.cell.take() else {
+		return;
+	};
+	apply(e, &mut cell);
+	cell.index = index;
+	cell.click = None;
+	cell.wheel = 0;
+	let loaded = load(e, &cell);
+	e.cell = Some(cell);
+	if !loaded {
+		end(e, false);
+	}
+}
+
+//------------------------------------------------------------------------------
+/** UI の入力欄を閉じ、キャンセル以外では同じページへの変更だけをキューへ渡します */
+//------------------------------------------------------------------------------
+fn end(e: &mut Editor, save: bool) {
+	let Some(mut cell) = e.cell.take() else {
+		return;
+	};
+	if save && e.view.pages.first().is_some_and(|p| p.path == cell.path) {
+		apply(e, &mut cell);
+	}
+	// SAFETY: セル欄がフォーカスを持つ場合だけ本文へ戻し、この親の子を一度だけ破棄する
+	unsafe {
+		if kb::GetFocus() == cell.field {
+			focus(e.win.h(0), false);
+		}
+		wm::DestroyWindow(cell.field);
+	}
+}
+
+//------------------------------------------------------------------------------
+/** 本文の移動や終了に先立って同じページのセルを確定します */
+//------------------------------------------------------------------------------
+pub(in crate::win32::editor) fn finish(e: &mut Editor) {
+	end(e, true);
+}
+
+//------------------------------------------------------------------------------
+/** ワーカーが本文を更新した後に位置を合わせ、新規作成した表に限り入力を開始します */
+//------------------------------------------------------------------------------
+pub(in crate::win32::editor) fn refresh(e: &mut Editor) {
+	if let Some(mut cell) = e.cell.take() {
+		if !e.view.pages.first().is_some_and(|p| p.path == cell.path)
+			|| e.view.layout.table(cell.row).is_none()
+		{
+			e.cell = Some(cell);
+			end(e, false);
+			return;
+		}
+		let body = e.win.h(0);
+		// 表示範囲外でも EDIT を作り直さず、選択方向、入力途中の文字、元に戻す履歴を残す
+		let visible = position(e, &cell);
+		// SAFETY: 同じ親の本文と子 EDIT の間だけでフォーカスを移し、別の画面からは奪わない
+		unsafe {
+			if !visible {
+				if kb::GetFocus() == cell.field {
+					cell.restore_focus = true;
+					focus(body, false);
+				}
+				wm::ShowWindow(cell.field, wm::SW_HIDE);
+			} else if cell.restore_focus {
+				if kb::GetFocus() == body {
+					focus(cell.field, false);
+				}
+				cell.restore_focus = false;
+			}
+		}
+		e.cell = Some(cell);
+	}
+	if e.pending == 0
+		&& let Some((path, row, encoded)) = e.new_table.take()
+		&& e.view.pages.first().is_some_and(|p| p.path == path)
+		&& let Some((t, _)) = e.view.layout.table(row)
+		&& t.encode() == encoded
+		&& let Err(err) = begin(e, row, 0, t.clone())
+	{
+		set(e.win.h(12), &err.to_string());
+	}
+}
+
+//------------------------------------------------------------------------------
+/** セル上のホイール量を一目盛りずつ標準 EDIT の上下移動へ変換し、改行と折り返しを同じように扱います */
+//------------------------------------------------------------------------------
+fn wheel(cell: &mut Inline, delta: i32) {
+	cell.click = None;
+	if crate::win32::rename::composing(cell.field) {
+		return;
+	}
+	cell.wheel += delta;
+	let steps = cell.wheel / 120;
+	cell.wheel %= 120;
+	let key = if steps > 0 { kb::VK_UP } else { kb::VK_DOWN };
+	// SAFETY: フォーカスのある自画面の入力欄だけに同期配送し、本文のキー処理には流さない
+	unsafe {
+		for _ in 0..steps.abs() {
+			wm::SendMessageW(cell.field, wm::WM_KEYDOWN, key as usize, 1);
+			wm::SendMessageW(cell.field, wm::WM_KEYUP, key as usize, 1);
+		}
+	}
+}
+
+//------------------------------------------------------------------------------
+/** 本文から編集欄に切り替わった押下もセル内の座標にそろえ、同じ位置の三度目だけ全文を選択します */
+//------------------------------------------------------------------------------
+fn click_cell(cell: &mut Inline, msg: &wm::MSG) {
+	let field = cell.field;
+	let mut pt = POINT {
+		x: msg.lParam as i16 as i32,
+		y: (msg.lParam >> 16) as i16 as i32,
+	};
+	if msg.hwnd != field {
+		// SAFETY: 同じ UI スレッドの本文から子欄へ一つのクライアント座標を変換する
+		unsafe {
+			g::MapWindowPoints(msg.hwnd, field, &mut pt, 1);
+		}
+	}
+	let pos = (pt.x, pt.y);
+	let prior = cell
+		.click
+		.take()
+		.filter(|c| c.follows(field, msg.time, pos));
+	if prior.as_ref().is_some_and(|c| c.double) {
+		focus(field, true);
+		return;
+	}
+	cell.click = Some(Click {
+		grid: field,
+		pos,
+		time: msg.time,
+		double: prior.is_some() || msg.message == wm::WM_LBUTTONDBLCLK,
+	});
+	if msg.hwnd == field {
+		dispatch(msg);
+	} else {
+		// 標準欄のヒット判定を使い、折り返しや全角文字を含む押下位置に挿入点を置く
+		let lp = (pt.x as u16 as isize) | ((pt.y as u16 as isize) << 16);
+		// SAFETY: 同じ欄で押下と解放を対にして入力捕捉を残さない
+		unsafe {
+			wm::SendMessageW(field, wm::WM_LBUTTONDOWN, 1, lp);
+			wm::SendMessageW(field, wm::WM_LBUTTONUP, 0, lp);
+		}
+	}
+}
+
+//------------------------------------------------------------------------------
+/** 本文の表の操作を処理し、標準入力欄には IME と通常の編集キーを直接渡します */
 //------------------------------------------------------------------------------
 pub(in crate::win32::editor) fn input(ui: &mut Screen, index: usize, msg: &wm::MSG) -> bool {
 	let e = &mut ui.editors[index];
-	let Some(notes) = &e.win.notes else {
+	if e.win.notes.is_none() {
 		return false;
-	};
+	}
 	let owner = e.win.frame.handle;
 	let body = e.win.h(0);
-	let create = msg.hwnd == owner && msg.message == frame::COMMAND && msg.wParam & 65535 == 9260;
-	let mut cell = 0;
-	let mut original = None;
-	let mut table = None;
-	if !create {
-		if msg.hwnd != body {
+	if msg.hwnd == body && msg.message == wm::WM_MOUSEMOVE {
+		grid::hover_cell(body, Some(msg.lParam));
+	} else if msg.message == wm::WM_LBUTTONDOWN || msg.message == wm::WM_LBUTTONDBLCLK {
+		grid::hover_cell(body, None);
+	}
+	let mut action = 0;
+	let mut selected = None;
+	if let Some(cell) = &mut e.cell {
+		if msg.message == wm::WM_MOUSEWHEEL && msg.hwnd == cell.field {
+			wheel(cell, msg.wParam as i32 >> 16);
+			return true;
+		}
+		if matches!(
+			msg.message,
+			wm::WM_KEYDOWN | wm::WM_RBUTTONDOWN | wm::WM_MOUSEWHEEL | grid::SCROLL
+		) {
+			cell.click = None;
+		}
+		if msg.hwnd == cell.field
+			&& matches!(msg.message, wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK)
+		{
+			click_cell(cell, msg);
+			return true;
+		}
+		if msg.hwnd == body
+			&& msg.message == wm::WM_NCLBUTTONDOWN
+			&& (msg.wParam == wm::HTVSCROLL as usize || msg.wParam == wm::HTHSCROLL as usize)
+		{
 			return false;
 		}
-		let row = if matches!(msg.message, wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK) {
-			let Some((row, i)) = grid::table_at(body, msg.lParam) else {
-				return false;
-			};
-			let pos = (msg.lParam as i16 as i32, (msg.lParam >> 16) as i16 as i32);
-			if msg.message != wm::WM_LBUTTONDBLCLK
-				&& !e
-					.click
-					.take()
-					.is_some_and(|c| c.follows(body, msg.time, pos))
+		if msg.hwnd == cell.field {
+			if msg.message == wm::WM_RBUTTONDOWN {
+				selected = Some((cell.row, cell.index));
+				action = menu(owner, false, true);
+				if action == 0 {
+					return true;
+				}
+			} else if msg.message == wm::WM_KEYDOWN && !crate::win32::rename::composing(cell.field)
 			{
-				e.click = Some(Click {
-					grid: body,
-					pos,
-					time: msg.time,
-					double: false,
-				});
-				focus(body, false);
-				e.send(Action::Select(0, (row, 0), true));
+				let k = keys::pressed(msg.wParam);
+				match msg.wParam as u16 {
+					kb::VK_ESCAPE => {
+						finish(e);
+						return true;
+					}
+					kb::VK_RETURN if k.ctrl => {
+						finish(e);
+						return true;
+					}
+					kb::VK_S if k.ctrl => {
+						finish(e);
+						e.send(Action::Save);
+						return true;
+					}
+					kb::VK_A if k.ctrl => {
+						focus(cell.field, true);
+						return true;
+					}
+					kb::VK_TAB => {
+						let count = cell.table.cells.len();
+						let next = (cell.index + if k.shift { count - 1 } else { 1 }) % count;
+						move_to(e, next);
+						return true;
+					}
+					kb::VK_V if k.ctrl && clipboard_has_image() => {
+						action = 15;
+						selected = Some((cell.row, cell.index));
+					}
+					_ => {
+						dispatch(msg);
+						return true;
+					}
+				}
+			} else {
+				dispatch(msg);
 				return true;
 			}
-			cell = i;
-			row
-		} else if msg.message == wm::WM_KEYDOWN && msg.wParam == kb::VK_RETURN as usize {
-			let Some(page) = e.view.pages.first() else {
-				return false;
-			};
-			page.pos.0
-		} else {
-			return false;
-		};
-		let Some((t, _)) = e.view.layout.table(row) else {
-			return false;
-		};
-		original = Some((row, t.encode()));
-		table = Some(t.clone());
+		} else if msg.hwnd == body
+			&& matches!(
+				msg.message,
+				wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK | wm::WM_RBUTTONDOWN
+			)
+			&& let Some((row, i)) = grid::table_at(body, msg.lParam)
+			&& row == cell.row
+		{
+			if msg.message == wm::WM_RBUTTONDOWN {
+				selected = Some((row, i));
+				action = menu(owner, false, true);
+				if action == 0 {
+					return true;
+				}
+			} else {
+				if cell.index != i {
+					move_to(e, i);
+				}
+				if let Some(cell) = &mut e.cell {
+					click_cell(cell, msg);
+				}
+				return true;
+			}
+		} else if matches!(
+			msg.message,
+			wm::WM_LBUTTONDOWN
+				| wm::WM_RBUTTONDOWN
+				| wm::WM_NCLBUTTONDOWN
+				| frame::COMMAND
+				| wm::WM_CLOSE
+				| wm::WM_KEYDOWN
+		) {
+			finish(e);
+		}
 	}
-	if e.cutting || notes.busy() || !e.view.pages.first().is_some_and(|p| p.writable) {
+	let mut insert_row = None;
+	let mut create = false;
+	// セルの確定後は、本文以外の座標を表に流用せず元の部品へ渡す
+	if selected.is_none() && msg.hwnd != body {
+		return false;
+	}
+	if msg.hwnd == body
+		&& matches!(msg.message, wm::WM_RBUTTONDOWN | wm::WM_RBUTTONUP)
+		&& selected.is_none()
+		&& grid::table_at(body, msg.lParam).is_none()
+	{
+		if msg.message == wm::WM_RBUTTONDOWN
+			|| e.cutting
+			|| e.win.notes.as_ref().is_some_and(|n| n.busy())
+		{
+			return true;
+		}
+		let t = e.win.t;
+		let writable = e.view.pages.first().is_some_and(|p| p.writable);
+		let items = [
+			(9260, "表を挿入(&T)…", ""),
+			(0, "", ""),
+			(19, t.hex_undo, "Ctrl+Z"),
+			(20, t.hex_redo, "Ctrl+Y"),
+			(0, "", ""),
+			(33, t.context_cut, "Ctrl+X"),
+			(32, t.context_copy, "Ctrl+C"),
+			(34, t.context_paste, "Ctrl+V"),
+			(35, t.context_all, "Ctrl+A"),
+		];
+		let mut point = POINT {
+			x: msg.lParam as i16 as i32,
+			y: (msg.lParam >> 16) as i16 as i32,
+		};
+		// SAFETY: 右ボタンを離した本文の座標を同じスレッドで画面座標に変換する
+		unsafe {
+			g::ClientToScreen(body, &mut point);
+		}
+		match popup(owner, items, writable, Some(point)) {
+			9260 => {
+				create = true;
+				insert_row = grid::point(body, msg.lParam, false).and_then(|(row, _)| {
+					e.view
+						.pages
+						.first()
+						.map(|p| row.min(p.total.saturating_sub(1)))
+				});
+			}
+			0 => return true,
+			id => {
+				focus(body, false);
+				e.command(id);
+				return true;
+			}
+		}
+	}
+	if create {
+		if e.cutting
+			|| e.win.notes.as_ref().is_some_and(|n| n.busy())
+			|| !e.view.pages.first().is_some_and(|p| p.writable)
+		{
+			return true;
+		}
+		match dimensions(ui, owner) {
+			Ok(Some(table)) => {
+				let e = &mut ui.editors[index];
+				let p = &e.view.pages[0];
+				e.new_table = Some((
+					p.path.clone(),
+					insert_row.unwrap_or(p.pos.0 + usize::from(p.pos.1 > 0)),
+					table.encode(),
+				));
+				if let Some(row) = insert_row {
+					e.send(Action::Jump(row));
+				}
+				e.send(Action::NoteTable(Box::new(Edit {
+					original: None,
+					table,
+				})));
+			}
+			Err(err) => set(ui.editors[index].win.h(12), &err.to_string()),
+			_ => focus(body, false),
+		}
 		return true;
 	}
-	let result = (|| {
-		let Some(mut t) = (match table {
-			Some(t) => Some(t),
-			None => dimensions(ui, owner)?,
-		}) else {
-			return Ok(None);
+	let (row, i) = if let Some(target) = selected {
+		target
+	} else if matches!(
+		msg.message,
+		wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK | wm::WM_RBUTTONDOWN
+	) {
+		let Some((row, i)) = grid::table_at(body, msg.lParam) else {
+			return false;
 		};
-		Ok::<_, io::Error>(
-			edit(ui, owner, body, &mut t, cell)?.then_some(Edit { original, table: t }),
-		)
-	})();
-	let e = &mut ui.editors[index];
-	match result {
-		Ok(Some(t)) => e.send(Action::NoteTable(Box::new(t))),
-		Err(err) => set(e.win.h(12), &err.to_string()),
-		_ => (),
+		if msg.message == wm::WM_RBUTTONDOWN {
+			action = menu(owner, false, true);
+			if action == 0 {
+				return true;
+			}
+		}
+		(row, i)
+	} else if msg.message == wm::WM_KEYDOWN && msg.wParam == kb::VK_RETURN as usize {
+		let Some(p) = e.view.pages.first() else {
+			return false;
+		};
+		(p.pos.0, 0)
+	} else {
+		return false;
+	};
+	let Some((t, _)) = e.view.layout.table(row) else {
+		return false;
+	};
+	if e.cutting
+		|| e.win.notes.as_ref().is_some_and(|n| n.busy())
+		|| !e.view.pages.first().is_some_and(|p| p.writable)
+	{
+		return true;
 	}
+	if action == 0 {
+		if let Err(err) = begin(e, row, i, t.clone()) {
+			set(e.win.h(12), &err.to_string());
+		} else if msg.message != wm::WM_KEYDOWN
+			&& let Some(cell) = &mut e.cell
+		{
+			click_cell(cell, msg);
+		}
+		return true;
+	}
+	let mut table = e.cell.as_ref().map_or(t, |v| &v.table).clone();
+	if let Some(cell) = &e.cell {
+		table.cells[cell.index].text = text(cell.field).replace("\r\n", "\n");
+	}
+	if action == 19 {
+		let path = e.view.pages[0].path.clone();
+		match crate::win32::workset_dialog::question_for(
+			ui,
+			owner,
+			"表の削除",
+			"この表全体を削除しますか？\r\nセルの文字と画像も本文から削除されます。",
+		) {
+			Ok(true) => {
+				let e = &mut ui.editors[index];
+				// 未確定の文字も先に履歴に残し、一度の取り消しで入力中の表に戻せるようにする
+				finish(e);
+				e.send(Action::RemoveTable(path, row, table.encode()));
+				focus(body, false);
+			}
+			Ok(false) => (),
+			Err(err) => set(ui.editors[index].win.h(12), &err.to_string()),
+		}
+		return true;
+	}
+	let original = Some((
+		row,
+		e.cell
+			.as_ref()
+			.map_or_else(|| t.encode(), |v| v.table.encode()),
+	));
+	if action == 17 {
+		action = menu(owner, true, false);
+	}
+	if action == 0 {
+		return true;
+	}
+	if action == 15 {
+		if !paste_image(owner, &mut table.cells[i]) {
+			set(e.win.h(12), "画像を貼り付けできません");
+			return true;
+		}
+	} else if action == 18 {
+		match edit(ui, owner, body, &mut table, i) {
+			Ok(true) => (),
+			Ok(false) => return true,
+			Err(err) => {
+				set(ui.editors[index].win.h(12), &err.to_string());
+				return true;
+			}
+		}
+	} else {
+		table.change(action, i);
+	}
+	let e = &mut ui.editors[index];
+	end(e, false);
+	e.send(Action::NoteTable(Box::new(Edit { original, table })));
 	focus(body, false);
 	true
+}
+
+//------------------------------------------------------------------------------
+/** クリップボード画像を復号できた場合だけ選択セルに追加します */
+//------------------------------------------------------------------------------
+fn paste_image(owner: HWND, cell: &mut Cell) -> bool {
+	if cell.images.len() < 128
+		&& let Ok(Some(bytes)) = clipboard::dib(owner)
+	{
+		let decoded = if bytes.starts_with(b"\x89PNG") {
+			picture::decode(&bytes)
+		} else {
+			Ok(bytes)
+		};
+		if let Ok(dib) = decoded
+			&& let Ok(p) = Preview::dib(&dib)
+		{
+			cell.images.push(Art {
+				id: String::new(),
+				pending: Some((dib.into(), false)),
+				preview: Some(p),
+			});
+			return true;
+		}
+	}
+	false
 }
 
 //------------------------------------------------------------------------------
@@ -131,7 +741,7 @@ fn dimensions(ui: &Screen, owner: HWND) -> io::Result<Option<Table>> {
 			0,
 			(14, 48, 292, 22),
 		)?;
-		m.place(w!("BUTTON"), "次へ", wm::WS_TABSTOP, 1, (105, 84, 95, 26))?;
+		m.place(w!("BUTTON"), "挿入", wm::WS_TABSTOP, 1, (105, 84, 95, 26))?;
 		let cancel = m.place(
 			w!("BUTTON"),
 			"キャンセル",
@@ -212,40 +822,88 @@ impl Table {
 }
 
 //------------------------------------------------------------------------------
-/** 表の操作または背景色をポップアップから選び、取り消しは 0 を返します */
+/** 本文上の表だけ削除を許可し、表の操作または背景色をポップアップから選び、取り消しは 0 を返します */
 //------------------------------------------------------------------------------
-fn menu(h: HWND, colors: bool) -> usize {
+fn menu(h: HWND, colors: bool, inline: bool) -> usize {
+	let items: &[&str] = if colors {
+		&["自動", "黄", "青", "緑", "赤", "灰"]
+	} else {
+		&[
+			"下に行を追加",
+			"行を削除",
+			"右に列を追加",
+			"列を削除",
+			"罫線の切替",
+			"画像を貼り付け",
+			"最後の画像を外す",
+			"背景色…",
+			"表全体の編集・列幅調整…",
+		]
+	};
+	let base = if colors { 20 } else { 10 };
+	popup(
+		h,
+		items
+			.iter()
+			.enumerate()
+			.map(|(i, label)| (base + i, *label, ""))
+			.chain(
+				[(0, "", ""), (19, "表を削除(&D)…", "")]
+					.into_iter()
+					.take(if inline { 2 } else { 0 }),
+			),
+		true,
+		None,
+	)
+}
+
+//------------------------------------------------------------------------------
+/** 本文と表のメニューを同期表示し、取消・生成失敗は 0 を返します。読み取り専用なら変更操作を無効にします */
+//------------------------------------------------------------------------------
+fn popup<'a>(
+	h: HWND,
+	items: impl IntoIterator<Item = (usize, &'a str, &'a str)>,
+	writable: bool,
+	position: Option<POINT>,
+) -> usize {
 	// SAFETY: UI スレッドで生成したメニューを同期表示してから一度だけ解放します
 	unsafe {
 		let p = wm::CreatePopupMenu();
 		if p.is_null() {
 			return 0;
 		}
-		let items: &[&str] = if colors {
-			&["自動", "黄", "青", "緑", "赤", "灰"]
-		} else {
-			&[
-				"下に行を追加",
-				"行を削除",
-				"右に列を追加",
-				"列を削除",
-				"罫線の切替",
-				"画像を貼り付け",
-				"最後の画像を外す",
-				"背景色…",
-			]
-		};
-		for (i, label) in items.iter().enumerate() {
-			wm::AppendMenuW(
-				p,
-				wm::MF_STRING,
-				(if colors { 20 } else { 10 }) + i,
-				wide(label).as_ptr(),
-			);
+		for (id, label, key) in items {
+			if id == 0 {
+				wm::AppendMenuW(p, wm::MF_SEPARATOR, 0, std::ptr::null());
+				continue;
+			}
+			let flags = if writable || matches!(id, 32 | 35) {
+				wm::MF_STRING
+			} else {
+				wm::MF_GRAYED
+			};
+			let title = if key.is_empty() {
+				wide(label)
+			} else {
+				wide(&format!("{label}\t{key}"))
+			};
+			wm::AppendMenuW(p, flags, id, title.as_ptr());
 		}
-		let mut pt = POINT::default();
-		wm::GetCursorPos(&mut pt);
-		let id = wm::TrackPopupMenu(p, wm::TPM_RETURNCMD, pt.x, pt.y, 0, h, std::ptr::null());
+		let mut pt = position.unwrap_or_default();
+		if position.is_none() {
+			wm::GetCursorPos(&mut pt);
+		}
+		let id = theme::menu::track(h, p, || {
+			wm::TrackPopupMenu(
+				p,
+				wm::TPM_RETURNCMD | wm::TPM_RIGHTBUTTON,
+				pt.x,
+				pt.y,
+				0,
+				h,
+				std::ptr::null(),
+			)
+		});
 		wm::DestroyMenu(p);
 		id as usize
 	}
@@ -472,10 +1130,10 @@ fn edit(ui: &Screen, owner: HWND, body: HWND, t: &mut Table, mut i: usize) -> io
 			}
 			i = target;
 			if id == 45 {
-				id = menu(m.handle, false)
+				id = menu(m.handle, false, false)
 			}
 			if id == 17 {
-				id = menu(m.handle, true)
+				id = menu(m.handle, true, false)
 			}
 			let count = t.cells.len();
 			match id {
@@ -484,25 +1142,8 @@ fn edit(ui: &Screen, owner: HWND, body: HWND, t: &mut Table, mut i: usize) -> io
 				42 if i >= n => i -= n,
 				43 if i + n < count => i += n,
 				15 => {
-					let cell = &mut t.cells[i];
-					if cell.images.len() < 128
-						&& let Ok(Some(bytes)) = clipboard::dib(m.handle)
-					{
-						let decoded = if bytes.starts_with(b"\x89PNG") {
-							picture::decode(&bytes)
-						} else {
-							Ok(bytes)
-						};
-						if let Ok(dib) = decoded
-							&& let Ok(p) = Preview::dib(&dib)
-						{
-							cell.images.push(Art {
-								id: String::new(),
-								pending: Some((dib.into(), false)),
-								preview: Some(p),
-							});
-							continue;
-						}
+					if paste_image(m.handle, &mut t.cells[i]) {
+						continue;
 					}
 					warning = "画像を貼り付けできません";
 				}

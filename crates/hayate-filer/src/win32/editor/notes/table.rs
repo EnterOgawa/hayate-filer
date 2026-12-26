@@ -2,7 +2,7 @@
 /*!
  * - ファイル: table.rs
  * - 概要: 本文中の表を一行のテキストとして保存し、画面用のセル配置を計算
- * - バージョン: 01.00.00
+ * - バージョン: 01.01.00
  * - 作成日: 2026/12/25
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -21,7 +21,7 @@ use super::*;
 use std::sync::Arc;
 mod dialog;
 mod draw;
-pub(in crate::win32::editor) use dialog::input;
+pub(in crate::win32::editor) use dialog::{Inline, finish, input, refresh};
 
 pub(super) const PREFIX: &str = "!HayateTable1|";
 pub(super) const MAX_CELLS: usize = 16384;
@@ -78,6 +78,24 @@ pub(in crate::win32::editor) struct Geometry {
 }
 
 impl Geometry {
+	//------------------------------------------------------------------------------
+	/** 表 t のセル番号 i に対応する表内の矩形を返します。範囲外は編集しません */
+	//------------------------------------------------------------------------------
+	pub(in crate::win32::editor) fn bounds(
+		&self,
+		i: usize,
+		t: &Table,
+	) -> Option<(i32, i32, i32, i32)> {
+		let n = t.widths.len();
+		let (r, c) = (i / n, i % n);
+		Some((
+			*self.x.get(c)?,
+			*self.y.get(r)?,
+			*self.x.get(c + 1)?,
+			*self.y.get(r + 1)?,
+		))
+	}
+
 	//------------------------------------------------------------------------------
 	/** 表の末尾までの高さを返します */
 	//------------------------------------------------------------------------------

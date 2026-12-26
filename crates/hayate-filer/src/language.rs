@@ -2,7 +2,7 @@
 /*!
  * - ファイル: language.rs
  * - 概要: 組み込まれた翻訳と言語コードを対応付けます
- * - バージョン: 02.03.00
+ * - バージョン: 02.05.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -1401,6 +1401,10 @@ pub(crate) struct Labels {
 	pub(crate) archive_compressing: &'static str,
 	/// 書庫を展開している間の案内です
 	pub(crate) archive_extracting: &'static str,
+	/// 完全削除の進捗画面の表題です
+	pub(crate) deleting: &'static str,
+	/// 完全削除で処理済みの件数です
+	pub(crate) delete_completed: &'static str,
 	/// プロパティ(&R) の表示文言
 	pub(crate) context_properties: &'static str,
 	/// ツリーの対象を現在のペインで開きます
@@ -1437,6 +1441,12 @@ pub(crate) struct Labels {
 	pub(crate) copy_progress: &'static str,
 	/// 通常コピーの進捗画面のタイトルです
 	pub(crate) copy_title: &'static str,
+	/// サイズと日時が一致するファイルを省く選択肢です
+	pub(crate) copy_resume: &'static str,
+	/// 通信復旧待ちの案内です
+	pub(crate) copy_retry: &'static str,
+	/// 失敗一覧の表題です
+	pub(crate) copy_failed: &'static str,
 	/// コピー対象の列挙中の案内です
 	pub(crate) copy_preparing: &'static str,
 	/// コピー先のフォルダ作成中の案内です

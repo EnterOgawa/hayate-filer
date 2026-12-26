@@ -2,7 +2,7 @@
 /*!
  * - ファイル: force.rs
  * - 概要: 削除時の読み取り専用と共有違反の確認
- * - バージョン: 01.02.00
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/26
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -84,17 +84,21 @@ pub(in crate::win32::file_job) fn prompt(
 }
 
 //------------------------------------------------------------------------------
-/** 親ハンドルを保持したまま深さ優先で処理し、再解析ポイントの参照先には入りません。失敗時は残りを保持します */
+/** 親ハンドルを保持したまま深さ優先で処理し、再解析ポイントの参照先には入りません。成功分を completed に加算し、失敗時は残りを保持します */
 //------------------------------------------------------------------------------
 pub(super) fn tree(
 	path: &Path,
 	expected: &Identity,
 	all: &mut bool,
 	ask: &Ask<'_>,
+	completed: &AtomicUsize,
 ) -> io::Result<()> {
 	let root = retry(path, ask, || expected.verify(path, true))?;
 	if expected.kind != FILE_ATTRIBUTE_DIRECTORY {
-		return erase(path, &root, all, ask);
+		erase(path, &root, all, ask)?;
+		drop(root);
+		completed.fetch_add(1, Ordering::Relaxed);
+		return Ok(());
 	}
 	let mut stack = vec![(path.to_owned(), root, fs::read_dir(path)?)];
 	while let Some((_, _, entries)) = stack.last_mut() {
@@ -106,10 +110,14 @@ pub(super) fn tree(
 				stack.push((child, file, children));
 			} else {
 				erase(&child, &file, all, ask).map_err(|e| detail(&child, e))?;
+				drop(file);
+				completed.fetch_add(1, Ordering::Relaxed);
 			}
 		} else if let Some((name, file, finished)) = stack.pop() {
 			drop(finished);
 			erase(&name, &file, all, ask).map_err(|e| detail(&name, e))?;
+			drop(file);
+			completed.fetch_add(1, Ordering::Relaxed);
 		}
 	}
 	Ok(())

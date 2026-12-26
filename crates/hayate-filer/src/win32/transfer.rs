@@ -2,7 +2,7 @@
 /*!
  * - ファイル: transfer.rs
  * - 概要: 通常ファイルのコピーを並列実行し、進捗と中止を管理
- * - バージョン: 01.14.00
+ * - バージョン: 01.18.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -27,7 +27,7 @@ pub(super) use shell_copy::shell_transfer;
 
 use crate::language::Labels;
 use std::{
-	collections::HashSet,
+	collections::{HashMap, HashSet},
 	ffi::OsString,
 	fs, io,
 	os::windows::{ffi::OsStrExt, fs::MetadataExt},
@@ -66,6 +66,10 @@ pub(super) enum Fallback {
 /// 貼り付けごとに生成します。確定結果はジョブの完了通知でのみ判定します
 #[derive(Default)]
 pub(super) struct Progress {
+	/// 共有の再接続を待つワーカーの数です
+	retrying: AtomicUsize,
+	/// 転送失敗の対象パスと OS の理由です。終了時に UI が回収します
+	failures: std::sync::Mutex<Vec<String>>,
 	/// シェルに引き継いだ理由です。パスやファイル名は保持しません
 	pub(super) fallback: OnceLock<Fallback>,
 	/// コピー元の取得後、ファイルの列挙を開始した時刻です
@@ -105,6 +109,8 @@ pub(super) struct Totals {
 
 /// 進捗画面と状態欄で同じ値を使うための観測結果です。完了の判断には使いません
 pub(super) struct Snapshot {
+	/// 再試行待ちのファイル数です
+	pub(super) retrying: usize,
 	/// 調査済みの項目数
 	pub(super) scanned: usize,
 	/// 作成済みのフォルダ数
@@ -122,6 +128,16 @@ pub(super) struct Snapshot {
 }
 
 impl Progress {
+	//------------------------------------------------------------------------------
+	/** 終了後に UI が失敗したパスと原因を一覧で取得します。実データや設定には保存しません */
+	//------------------------------------------------------------------------------
+	pub(super) fn failures(&self) -> String {
+		self.failures
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.join("\r\n\r\n")
+	}
+
 	//------------------------------------------------------------------------------
 	/** ワーカーで直下に作成済みの名前を上限まで蓄えます。取得できない分は完了時に反映します */
 	//------------------------------------------------------------------------------
@@ -235,6 +251,7 @@ impl Progress {
 		// 通知用の独立したカウンタは近似値でよい。確定結果の同期は完了通知に任せる
 		let bytes = self.bytes.load(Relaxed);
 		Some(Snapshot {
+			retrying: self.retrying.load(Relaxed),
 			scanned: self.scanned.load(Relaxed),
 			created: self.created.load(Relaxed),
 			totals: self.totals.get().copied(),
@@ -327,9 +344,43 @@ const LARGE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// 通常コピーと同期セットで、ジョブごとに同時転送するファイル数の上限です
 const MAX_WORKERS: usize = 8;
 
+/// 競合したファイルに対する利用者の選択です。適用範囲は今回の依頼に限ります
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Decision {
+	/// サイズと更新日時の両方が一致する項目を除外します
+	Resume,
+	/// このファイルだけ置換します
+	Replace,
+	/// 残りの競合も置換します
+	ReplaceAll,
+	/// このファイルを除外します
+	Skip,
+	/// 残りの競合も除外します
+	SkipAll,
+	/// 書き込み前に取り消します
+	Cancel,
+}
+
+/// 確認対象の宛先と残りの競合数、再開時に除外できる件数を専用 STA から UI に渡します
+pub(super) type Ask<'a> = dyn Fn(&Path, usize, usize) -> Decision + 'a;
+
 /// 列挙中に出力を作らず、元のツリーを確定した後に書き込みます
 #[derive(Default)]
 struct Plan {
+	/// 列挙時に大容量と判定したファイルの番号です
+	large: HashSet<usize>,
+	/// 共有宛ての大容量ファイルだけ同時実行を一件に制限します
+	gate: std::sync::Mutex<()>,
+	/// 共有宛ての計画です。ドライブ種別は一度だけ取得します
+	remote: bool,
+	/// 併合先になる既存フォルダの番号です
+	merged: HashSet<usize>,
+	/// 転送前に確認するファイル番号と転送量、既存の実体です
+	conflicts: Vec<(usize, u64, file::Stamp, bool)>,
+	/// スキップ除外後のファイル番号と承認済みの実体です
+	approved: HashMap<usize, file::Stamp>,
+	/// 複製名と除外を反映した直下の出力名です
+	names: HashSet<OsString>,
 	/// 先行表示する項目の親です
 	destination: PathBuf,
 	/// 一覧で一件だけ選んだ通常ファイルの列挙時のサイズです
@@ -368,6 +419,106 @@ impl PlannedFile {
 }
 impl Plan {
 	//------------------------------------------------------------------------------
+	/** フォルダ併合先の既存ファイルだけ実体を記録します。異種・特殊項目には書き込みません */
+	//------------------------------------------------------------------------------
+	fn inspect(
+		&mut self,
+		source: &Path,
+		dest: &Path,
+		source_meta: &fs::Metadata,
+	) -> io::Result<bool> {
+		let meta = match dest.symlink_metadata() {
+			Ok(m) => m,
+			Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+			Err(e) => return Err(e),
+		};
+		if !ordinary(&meta) || source_meta.is_dir() != meta.is_dir() {
+			return Err(io::Error::new(
+				io::ErrorKind::AlreadyExists,
+				dest.display().to_string(),
+			));
+		}
+		if source_meta.is_file() {
+			let stamp = file::Stamp::capture(source, dest)?;
+			let same = stamp.matches(source_meta);
+			self.conflicts
+				.push((self.files.len(), source_meta.len(), stamp, same));
+		}
+		Ok(true)
+	}
+
+	//------------------------------------------------------------------------------
+	/** 専用 STA で書き込み前に全競合を確認し、除外したファイルを見積もりと出力名から外します */
+	//------------------------------------------------------------------------------
+	fn confirm(&mut self, progress: &Progress, ask: &Ask<'_>) -> io::Result<()> {
+		let mut all = None;
+		let mut skipped = HashSet::new();
+		let conflicts = std::mem::take(&mut self.conflicts);
+		let mut remaining = conflicts.len();
+		let mut same_count = conflicts.iter().filter(|c| c.3).count();
+		let mut resume = false;
+		for (index, size, stamp, same) in conflicts {
+			progress.check()?;
+			let choice = loop {
+				if resume && same {
+					break Decision::Skip;
+				}
+				let selected = all.unwrap_or_else(|| {
+					ask(&self.files[index].paths(self).1, remaining, same_count)
+				});
+				if selected != Decision::Resume {
+					break selected;
+				}
+				if same_count == 0 {
+					return Err(io::ErrorKind::InvalidInput.into());
+				}
+				resume = true;
+				remaining -= same_count;
+				same_count = 0;
+			};
+			if !resume || !same {
+				remaining -= 1;
+			}
+			if !resume && same {
+				same_count -= 1;
+			}
+			if matches!(choice, Decision::ReplaceAll | Decision::SkipAll) {
+				all = Some(choice);
+			}
+			match choice {
+				Decision::Cancel => return Err(io::ErrorKind::Interrupted.into()),
+				Decision::Skip | Decision::SkipAll => {
+					if let PlannedFile::Direct(pair) = &self.files[index] {
+						self.names.remove(pair.1.file_name().unwrap_or_default());
+					}
+					self.total_bytes = self.total_bytes.saturating_sub(size);
+					skipped.insert(index);
+				}
+				_ => {
+					self.approved.insert(index - skipped.len(), stamp);
+				}
+			}
+		}
+		if !skipped.is_empty() {
+			let mut index = 0;
+			let large = std::mem::take(&mut self.large);
+			let mut retained = 0;
+			self.files.retain(|_| {
+				index += 1;
+				if skipped.contains(&(index - 1)) {
+					return false;
+				}
+				if large.contains(&(index - 1)) {
+					self.large.insert(retained);
+				}
+				retained += 1;
+				true
+			});
+		}
+		progress.check()
+	}
+
+	//------------------------------------------------------------------------------
 	/** 子の名前と格納領域を予算から引き、収まらない場合は追加せずに偽を返します */
 	//------------------------------------------------------------------------------
 	fn child(&mut self, parent: usize, name: OsString, bytes: u64, budget: &mut usize) -> bool {
@@ -376,6 +527,9 @@ impl Plan {
 		};
 		*budget = left;
 		self.total_bytes = self.total_bytes.saturating_add(bytes);
+		if self.remote && bytes >= LARGE_FILE_BYTES {
+			self.large.insert(self.files.len());
+		}
 		self.files.push(PlannedFile::Child(parent, name));
 		true
 	}
@@ -479,6 +633,56 @@ fn compare_names(left: &[u16], right: &[u16]) -> std::cmp::Ordering {
 }
 
 //------------------------------------------------------------------------------
+/** 同一場所での複製用に空いている番号を探します。転送中に同名が作成された場合は確定しません */
+//------------------------------------------------------------------------------
+fn duplicate(path: &Path, directory: bool, progress: &Progress) -> io::Result<PathBuf> {
+	let stem = if directory {
+		path.file_name()
+	} else {
+		path.file_stem()
+	}
+	.ok_or(io::ErrorKind::InvalidInput)?;
+	for n in 2u64.. {
+		progress.check()?;
+		let mut name = stem.to_owned();
+		name.push(format!(" ({n})"));
+		if !directory && let Some(ext) = path.extension() {
+			name.push(".");
+			name.push(ext);
+		}
+		let candidate = path.with_file_name(name);
+		match candidate.symlink_metadata() {
+			Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(candidate),
+			Err(e) => return Err(e),
+			Ok(_) => {}
+		}
+	}
+	Err(io::ErrorKind::AlreadyExists.into())
+}
+
+//------------------------------------------------------------------------------
+/** 共有の併合先を一度だけ列挙します。大きなフォルダや列挙失敗時は個別照合へ戻します */
+//------------------------------------------------------------------------------
+fn existing_names(folder: &Path, progress: &Progress) -> io::Result<Option<Vec<Vec<u16>>>> {
+	let Ok(entries) = fs::read_dir(folder) else {
+		return Ok(None);
+	};
+	let mut names = Vec::new();
+	for entry in entries {
+		progress.check()?;
+		let Ok(entry) = entry else {
+			return Ok(None);
+		};
+		if names.len() >= 4096 {
+			return Ok(None);
+		}
+		names.push(entry.file_name().encode_wide().collect::<Vec<_>>());
+	}
+	names.sort_unstable_by(|a, b| compare_names(a, b));
+	Ok(Some(names))
+}
+
+//------------------------------------------------------------------------------
 /** 出力前に経路と競合を確認します。シェル固有の処理が必要なら未変更のまま None を返します */
 //------------------------------------------------------------------------------
 fn prepare(
@@ -488,6 +692,7 @@ fn prepare(
 ) -> io::Result<Option<Plan>> {
 	let mut plan = Plan {
 		destination: destination.to_owned(),
+		remote: file::network(destination),
 		..Plan::default()
 	};
 	let mut budget = 128 * 1024 * 1024;
@@ -532,14 +737,13 @@ fn prepare(
 					break;
 				}
 				Some(Ok(item)) => {
-					// 大小文字だけが違う既存項目との競合もシェルの確認に委ねる
+					// 大小文字だけが違う既存項目も個別照合に切り替える
 					let existing: Vec<_> = item.file_name().encode_wide().collect();
 					if names
 						.binary_search_by(|name| compare_names(name, &existing))
 						.is_ok()
 					{
-						progress.fallback.get_or_init(|| Fallback::Conflict);
-						return Ok(None);
+						break;
 					}
 				}
 				Some(Err(_)) => break,
@@ -554,14 +758,10 @@ fn prepare(
 			return Ok(None);
 		};
 		progress.scanned.fetch_add(1, Relaxed);
-		let output = destination.join(name);
+		let mut output = destination.join(name);
 		// 保持容量や既存項目に問題があれば出力前に選択全体を引き継ぐ
 		if !reserve(&mut budget, path, &output) {
 			progress.fallback.get_or_init(|| Fallback::Limit);
-			return Ok(None);
-		}
-		if !checked && output.try_exists()? {
-			progress.fallback.get_or_init(|| Fallback::Conflict);
 			return Ok(None);
 		}
 		let meta = match metadata.remove(path) {
@@ -572,6 +772,13 @@ fn prepare(
 		if !ordinary(&meta) {
 			return Ok(None);
 		}
+		let duplicate_here = path.parent() == Some(destination);
+		if duplicate_here {
+			output = duplicate(path, meta.is_dir(), progress)?;
+		}
+		let merge = !duplicate_here && !checked && plan.inspect(path, &output, &meta)?;
+		plan.names
+			.insert(output.file_name().unwrap_or_default().to_owned());
 		// フォルダは子孫を調べる前に自分自身へのコピーを検査する
 		if meta.is_dir() {
 			// 宛先の実体の照会は最初のフォルダを調べるときだけ行う
@@ -586,10 +793,16 @@ fn prepare(
 			{
 				return Err(io::ErrorKind::InvalidInput.into());
 			}
-			pending.push((path.clone(), output));
+			if merge && output.canonicalize()?.starts_with(&root) {
+				return Err(io::ErrorKind::InvalidInput.into());
+			}
+			pending.push((path.clone(), output, merge));
 		} else {
 			// 表示用の見積もりは合計が u64 の上限を超えても小さな値へ戻さない
 			plan.total_bytes = plan.total_bytes.saturating_add(meta.len());
+			if plan.remote && meta.len() >= LARGE_FILE_BYTES {
+				plan.large.insert(plan.files.len());
+			}
 			// 単一選択の場合だけ大容量転送の対象にする
 			if sources.len() == 1 {
 				plan.single_size = meta.len();
@@ -600,8 +813,17 @@ fn prepare(
 		}
 	}
 	// 保留中のフォルダがなくなるまで下位の出力先を計画に追加する
-	while let Some((directory, output)) = pending.pop() {
+	while let Some((directory, output, merge)) = pending.pop() {
+		if merge {
+			plan.merged.insert(plan.directories.len());
+		}
 		progress.check()?;
+		// 中断前に作成済みの空フォルダでは、ファイルごとの共有照会を行わない
+		let existing = if merge && plan.remote {
+			existing_names(&output, progress)?
+		} else {
+			None
+		};
 		// 直下の全項目を調べながら停止要求を一件ごとに確認する
 		for entry in fs::read_dir(&directory)? {
 			progress.check()?;
@@ -613,6 +835,14 @@ fn prepare(
 			if !ordinary(&data) || !supported_name(&name) {
 				return Ok(None);
 			}
+			let inspect = merge
+				&& existing.as_ref().is_none_or(|names| {
+					if names.is_empty() {
+						return false;
+					}
+					let key: Vec<_> = name.encode_wide().collect();
+					names.binary_search_by(|n| compare_names(n, &key)).is_ok()
+				});
 			// フォルダのパスだけを親子の順に残し、子ファイルはこの親の番号を参照する
 			if data.is_dir() {
 				let pair = (entry.path(), output.join(name));
@@ -620,10 +850,16 @@ fn prepare(
 					progress.fallback.get_or_init(|| Fallback::Limit);
 					return Ok(None);
 				}
-				pending.push(pair);
-			} else if !plan.child(plan.directories.len(), name, data.len(), &mut budget) {
-				progress.fallback.get_or_init(|| Fallback::Limit);
-				return Ok(None);
+				let exists = inspect && plan.inspect(&pair.0, &pair.1, &data)?;
+				pending.push((pair.0, pair.1, exists));
+			} else {
+				if inspect {
+					plan.inspect(&entry.path(), &output.join(&name), &data)?;
+				}
+				if !plan.child(plan.directories.len(), name, data.len(), &mut budget) {
+					progress.fallback.get_or_init(|| Fallback::Limit);
+					return Ok(None);
+				}
 			}
 		}
 		plan.directories.push((directory, output));
@@ -632,22 +868,97 @@ fn prepare(
 }
 
 //------------------------------------------------------------------------------
-/** 一覧順に次のファイルを取得します。失敗時は未開始分を止め、確定した出力を保持します */
+/** 一覧順に次のファイルを取得します。新規確定の通信断は記録して親の復旧後に次へ進み、上書き確定の通信断では停止します */
 //------------------------------------------------------------------------------
 fn consume(plan: &Plan, next: &AtomicUsize, progress: &Progress) -> io::Result<()> {
 	// 次の番号を一件ずつ確保し、担当するファイルがなくなるまで転送する
-	while let Some(item) = plan.files.get(next.fetch_add(1, Relaxed)) {
+	loop {
+		let index = next.fetch_add(1, Relaxed);
+		let Some(item) = plan.files.get(index) else {
+			break;
+		};
 		let (source, dest) = item.paths(plan);
 		progress.check()?;
-		// 一件の失敗で他のワーカーにも停止を伝え、原因と対象名を返す
-		if let Err(error) = file::copy(&source, &dest, &progress.stop, &progress.bytes) {
+		// 待機中に他のワーカーが失敗した場合も、新しい転送を始めない
+		let _gate = plan
+			.large
+			.contains(&index)
+			.then(|| plan.gate.lock().unwrap_or_else(|e| e.into_inner()));
+		progress.check()?;
+		let large =
+			(plan.single_size >= LARGE_FILE_BYTES && plan.remote && !file::network(&source))
+				.then_some(plan.single_sparse);
+		let result = if let Some(expected) = plan.approved.get(&index) {
+			expected.replace(
+				&source,
+				&dest,
+				large,
+				&progress.stop,
+				&progress.bytes,
+				&progress.retrying,
+			)
+		} else if let Some(sparse) = large {
+			file::copy_large(
+				&source,
+				&dest,
+				sparse,
+				&progress.stop,
+				&progress.bytes,
+				&progress.retrying,
+			)
+		} else {
+			file::copy(
+				&source,
+				&dest,
+				&progress.stop,
+				&progress.bytes,
+				&progress.retrying,
+			)
+		};
+		if let Err(error) = result {
+			if error.kind() == io::ErrorKind::Interrupted {
+				return Err(error);
+			}
+			let mut failures = progress.failures.lock().unwrap_or_else(|e| e.into_inner());
+			failures.push(format!(
+				"{} → {}\r\n{error}",
+				source.display(),
+				dest.display()
+			));
+			// 応答が失われても改名済みの場合がある。該当名には再操作せず失敗一覧に残す
+			if failures.len() < 100
+				&& plan.remote
+				&& !plan.approved.contains_key(&index)
+				&& file::uncertain(&error)
+			{
+				drop(failures);
+				if let Err(probe) = file::reconnect(&dest, progress) {
+					progress.stop.store(true, Relaxed);
+					return Err(probe);
+				}
+				continue;
+			}
+			// 個別のアクセス拒否・共有違反・入力消失は記録して続行する。合計100件で打ち切る
+			use windows_sys::Win32::Foundation::{
+				ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_LOCK_VIOLATION,
+				ERROR_SHARING_VIOLATION,
+			};
+			if failures.len() < 100
+				&& matches!(
+					error.raw_os_error().map(|v| v as u32),
+					Some(
+						ERROR_FILE_NOT_FOUND
+							| ERROR_ACCESS_DENIED
+							| ERROR_SHARING_VIOLATION
+							| ERROR_LOCK_VIOLATION
+					)
+				) {
+				continue;
+			}
 			progress.stop.store(true, Relaxed);
 			return Err(io::Error::new(
 				error.kind(),
-				format!(
-					"{} ({error})",
-					dest.file_name().unwrap_or_default().to_string_lossy()
-				),
+				format!("{} ({error})", dest.display()),
 			));
 		}
 		if matches!(item, PlannedFile::Direct(_)) {
@@ -663,9 +974,16 @@ fn consume(plan: &Plan, next: &AtomicUsize, progress: &Progress) -> io::Result<(
 //------------------------------------------------------------------------------
 fn run(plan: Plan, progress: &Progress) -> io::Result<()> {
 	// 計画した親から順に空フォルダを含めて作成し、各作成前に停止を調べる
-	for (_, path) in &plan.directories {
+	for (index, (_, path)) in plan.directories.iter().enumerate() {
 		progress.check()?;
-		fs::create_dir(path)?;
+		if plan.merged.contains(&index) {
+			let meta = path.symlink_metadata()?;
+			if !meta.is_dir() || !ordinary(&meta) {
+				return Err(io::ErrorKind::InvalidInput.into());
+			}
+		} else {
+			fs::create_dir(path)?;
+		}
 		progress.created.fetch_add(1, Relaxed);
 		if path.parent() == Some(plan.destination.as_path()) {
 			progress.publish(path);
@@ -673,23 +991,12 @@ fn run(plan: Plan, progress: &Progress) -> io::Result<()> {
 	}
 	progress.sending.get_or_init(Instant::now);
 	let next = AtomicUsize::new(0);
-	// ローカルから共有へ送る単一の大容量ファイルに限って拡張転送を使う
-	if plan.single_size >= LARGE_FILE_BYTES
-		&& let [PlannedFile::Direct(pair)] = plan.files.as_slice()
-		&& file::network(&pair.1)
-		&& !file::network(&pair.0)
-	{
-		file::copy_large(
-			&pair.0,
-			&pair.1,
-			plan.single_sparse,
-			&progress.stop,
-			&progress.bytes,
-		)?;
-		progress.done.store(1, Relaxed);
-		return Ok(());
+	parallel(plan.files.len(), || consume(&plan, &next, progress))?;
+	let failures = progress.failures.lock().unwrap_or_else(|e| e.into_inner());
+	if let Some(first) = failures.first() {
+		return Err(io::Error::other(first.clone()));
 	}
-	parallel(plan.files.len(), || consume(&plan, &next, progress))
+	Ok(())
 }
 
 //------------------------------------------------------------------------------
@@ -750,37 +1057,16 @@ pub(super) enum Copies {
 }
 
 //------------------------------------------------------------------------------
-/**
- * 専用 STA で通番 sequence の貼付元を固定し、destination への通常コピーを実行します。
- * progress は依頼ごとに新しく作り、列挙完了時に ready で UI へ通知します。
- * 通常コピー完了時は直下の出力名、シェルへ渡す明示的なコピーは `Copies::Shell`、
- * 移動指定では履歴用の before_move に元パスを貸し、表示用の名前を返します。
- * その他のシェル操作は None を返します。失敗・中止時は確定済みの出力を維持します
- */
+/** 専用 STA で通番 sequence の元パスと移動指定を取得します。特殊形式は None、差し替えはエラーです */
 //------------------------------------------------------------------------------
-pub(super) fn paste(
-	sequence: u32,
-	destination: &Path,
-	progress: &Progress,
-	ready: impl FnOnce(),
-	before_move: impl FnOnce(&[PathBuf]),
-) -> io::Result<Option<Copies>> {
-	// 対応形式がなければ独自の進捗表示を開始しない
-	let Some((sources, moving)) = clipboard::sources(sequence)? else {
-		return Ok(None);
-	};
-	// シェルへ渡す前に照合情報だけを取得し、コピー時には追加の照会を行わない
-	if moving {
-		before_move(&sources);
-		return Ok(Some(shell_targets(&sources, destination)));
-	}
-	copy_fixed(&sources, destination, progress, ready).map(Some)
+pub(super) fn paste_sources(sequence: u32) -> io::Result<Option<(Vec<PathBuf>, bool)>> {
+	clipboard::sources(sequence)
 }
 
 //------------------------------------------------------------------------------
 /**
  * 固定した絶対パス sources から destination への通常コピーを専用ワーカーで実行します。
- * progress は依頼ごとの進捗と停止要求を共有し、独自転送の着手時に ready を一度だけ呼びます。
+ * progress は依頼ごとの進捗と停止要求を共有し、競合時は ask で確認して ready を一度だけ呼びます。
  * 委譲可能な場合は書き込み前に Shell または ShellNames を返し、呼び出し元が同じ対象を引き継ぎます。
  * 失敗や中止時には確定済みの出力を残し、別経路で再実行しません
  */
@@ -790,20 +1076,15 @@ pub(super) fn copy_fixed(
 	destination: &Path,
 	progress: &Progress,
 	ready: impl FnOnce(),
+	ask: &Ask<'_>,
 ) -> io::Result<Copies> {
 	progress.start.get_or_init(Instant::now);
-	let result = copy_sources(sources, destination, progress, ready);
+	let result = copy_sources(sources, destination, progress, ready, ask);
 	progress.end.get_or_init(Instant::now);
-	// シェルが複製名を付ける場合は、元の項目を末尾へ移さない
-	if !result? {
-		return Ok(shell_targets(sources, destination));
-	}
-	// 通常コピーは直下の名前を変更しない。子孫や並行して追加された別のファイルは含めない
-	let names = sources
-		.iter()
-		.filter_map(|source| source.file_name().map(OsString::from))
-		.collect();
-	Ok(Copies::Names(names))
+	Ok(match result? {
+		Some(names) => Copies::Names(names),
+		None => shell_targets(sources, destination),
+	})
 }
 
 //------------------------------------------------------------------------------
@@ -825,7 +1106,7 @@ pub(super) fn shell_targets(sources: &[PathBuf], destination: &Path) -> Copies {
 //------------------------------------------------------------------------------
 /**
  * 固定したコピー元 sources を destination へ転送します。着手前に progress へ見積もりを公開し、
- * ready を一度だけ呼びます。シェルへの委譲は書き込みと通知の前に限り、失敗時は再実行しません
+ * 競合時は ask で確認して ready を一度だけ呼びます。シェルへの委譲は書き込みと通知の前に限り、失敗時は再実行しません
  */
 //------------------------------------------------------------------------------
 fn copy_sources(
@@ -833,14 +1114,16 @@ fn copy_sources(
 	destination: &Path,
 	progress: &Progress,
 	ready: impl FnOnce(),
-) -> io::Result<bool> {
+	ask: &Ask<'_>,
+) -> io::Result<Option<HashSet<OsString>>> {
 	// 委譲の直前までに受けた停止要求は独自処理の中止として報告する
-	let Some(plan) = prepare(sources, destination, progress)? else {
+	let Some(mut plan) = prepare(sources, destination, progress)? else {
 		progress.delegate()?;
 		progress.fallback.get_or_init(|| Fallback::Special);
-		return Ok(false);
+		return Ok(None);
 	};
-	progress.check()?;
+	plan.confirm(progress, ask)?;
+	let names = std::mem::take(&mut plan.names);
 	progress.totals.get_or_init(|| Totals {
 		folders: plan.directories.len(),
 		files: plan.files.len(),
@@ -848,5 +1131,5 @@ fn copy_sources(
 	});
 	ready();
 	run(plan, progress)?;
-	Ok(true)
+	Ok(Some(names))
 }

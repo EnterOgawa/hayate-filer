@@ -2,7 +2,7 @@
 /*!
  * - ファイル: grid.rs
  * - 概要: 行番号とルーラーを備えたテキスト表示面を描画します
- * - バージョン: 01.14.00
+ * - バージョン: 01.18.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -219,6 +219,8 @@ fn space_mark(ch: char, dx: i32, dy: i32, mut bar: impl FnMut(i32, i32, i32, i32
 /// 編集位置と同じ固定格子上に描画します
 #[derive(Clone)]
 struct Image {
+	/// Notes 本文上で最後に追跡したクライアント座標です
+	hover: Option<isize>,
 	/// 本文と同じ寸法で描く予約語用の太字です
 	bold: Option<Rc<font::Bold>>,
 	/// 表示内容の不変スナップショットです
@@ -254,7 +256,30 @@ struct Thumb {
 	previous: i32,
 }
 
+/// 画像の移動量と対象をドラッグ開始時の表示に固定します
+struct Sizing {
+	/// 捕捉した本文です
+	h: HWND,
+	/// 変更の対象ページです
+	path: std::path::PathBuf,
+	/// ノートの論理行です
+	row: usize,
+	/// 競合検査用の画像行です
+	line: String,
+	/// 画面上の左上です
+	origin: (i32, i32),
+	/// 開始時の画像寸法です
+	size: (i32, i32),
+	/// 開始時のマウスの横位置です
+	start: i32,
+	/// ドラッグ中の表示幅です
+	width: i32,
+}
+
 thread_local! {
+	/// 本文画像のドラッグ中だけ保持します
+	static SIZING:RefCell<Option<Sizing>>=const{RefCell::new(None)};
+
 	/// マウスを捕捉する編集欄は UI スレッドで一つだけです
 	static THUMB: Cell<Option<Thumb>> = const { Cell::new(None) };
 	/// 標準追跡ループで発生した矢印とページ送りを対象の軸ごとに集約します
@@ -381,6 +406,13 @@ fn visible(h: HWND, (dy, dx): (i32, i32)) -> Point {
 }
 
 //------------------------------------------------------------------------------
+/** 本文と表の入力欄で使うカーソル幅を行高 dy に合わせ、最低 3 ピクセル確保します */
+//------------------------------------------------------------------------------
+pub(super) fn caret_width(dy: i32) -> i32 {
+	((dy + 3) / 6).clamp(3, 8)
+}
+
+//------------------------------------------------------------------------------
 /** 子 h が借用するフォントの行高と半角幅を実測し、失敗時は文字高 px から正の寸法を返します */
 //------------------------------------------------------------------------------
 pub(super) fn units(h: HWND, px: i32) -> (i32, i32) {
@@ -425,10 +457,38 @@ pub(super) fn point(h: HWND, lp: isize, cell: bool) -> Option<Point> {
 }
 
 //------------------------------------------------------------------------------
+/** 本文 h の論理行 row とセル番号 cell から本文内の入力矩形を返します。画面外は対象にしません */
+//------------------------------------------------------------------------------
+pub(super) fn cell_rect(h: HWND, row: usize, cell: usize) -> Option<RECT> {
+	let p = image(h)?;
+	let dy = p.unit.0;
+	let (table, geo) = p.view.layout.table(row)?;
+	let (left, top, right, bottom) = geo.bounds(cell, table)?;
+	let offset = (p.view.layout.screen(row) as i64 - p.view.origin.0 as i64 + 1) * i64::from(dy);
+	let y = i32::try_from(offset).ok()?;
+	let mut client = RECT::default();
+	// SAFETY: UI が所有する本文のクライアント領域をローカル変数に読み取る
+	unsafe { wm::GetClientRect(h, &mut client) };
+	let r = RECT {
+		left: p.margin + left + 1,
+		top: (y.checked_add(top)? + 1).max(dy),
+		right: (p.margin + right - 1).min(client.right),
+		bottom: (y.checked_add(bottom)? - 1).min(client.bottom),
+	};
+	(r.right - r.left >= 8 && r.bottom - r.top >= dy).then_some(r)
+}
+
+//------------------------------------------------------------------------------
 /** スクロールを補正し、表の中だけ論理行とセル番号を返します */
 //------------------------------------------------------------------------------
 pub(super) fn table_at(h: HWND, lp: isize) -> Option<(usize, usize)> {
-	let p = image(h)?;
+	hit_table(&image(h)?, lp)
+}
+
+//------------------------------------------------------------------------------
+/** 表示中の本文の座標から表のセルを調べ、余白なら None を返します */
+//------------------------------------------------------------------------------
+fn hit_table(p: &Image, lp: isize) -> Option<(usize, usize)> {
 	let (dy, _) = p.unit;
 	let x = lp as i16 as i32 - p.margin;
 	let y = (lp >> 16) as i16 as i32 - dy;
@@ -446,6 +506,42 @@ pub(super) fn table_at(h: HWND, lp: isize) -> Option<(usize, usize)> {
 		)?,
 	))
 }
+//------------------------------------------------------------------------------
+/** Notes 本文のポインター位置を記録し、対象セルが変わった場合だけ枠を描き直します */
+//------------------------------------------------------------------------------
+pub(super) fn hover_cell(h: HWND, pos: Option<isize>) {
+	let Some((old, new, start)) = IMAGES.with_borrow_mut(|images| {
+		let (_, p) = images.iter_mut().find(|v| v.0 == h)?;
+		let old = p.hover.and_then(|lp| hit_table(p, lp));
+		let new = pos.and_then(|lp| hit_table(p, lp));
+		let start = p.hover.is_none() && new.is_some();
+		p.hover = pos.filter(|_| new.is_some());
+		Some((old, new, start))
+	}) else {
+		return;
+	};
+	if old == new {
+		return;
+	}
+	// SAFETY: 本文の借用を解除してから同じ UI スレッドで離脱を登録し、可視矩形だけ再描画する
+	unsafe {
+		if start {
+			let mut track = kb::TRACKMOUSEEVENT {
+				cbSize: size_of::<kb::TRACKMOUSEEVENT>() as u32,
+				dwFlags: kb::TME_LEAVE,
+				hwndTrack: h,
+				dwHoverTime: 0,
+			};
+			kb::TrackMouseEvent(&mut track);
+		}
+		for (row, index) in [old, new].into_iter().flatten() {
+			if let Some(r) = cell_rect(h, row, index) {
+				g::InvalidateRect(h, &r, 0);
+			}
+		}
+	}
+}
+
 //------------------------------------------------------------------------------
 /** 表示済み画像の上を押した場合に限り、対応する論理行とプレビュー番号を返します */
 //------------------------------------------------------------------------------
@@ -469,6 +565,116 @@ pub(super) fn picture_at(h: HWND, lp: isize) -> Option<(usize, usize)> {
 		(x < w && (top..top + height as i64).contains(&(y as i64)))
 			.then(|| (p.view.layout.line(pic.start()), i))
 	})
+}
+
+//------------------------------------------------------------------------------
+/** 選択中の画像の右端だけでドラッグを始め、解放時に一度だけ編集を送ります。Esc と捕捉喪失では保存しません */
+//------------------------------------------------------------------------------
+pub(super) fn resize_picture(e: &mut super::Editor, msg: &wm::MSG) -> bool {
+	let h = e.win.h(0);
+	let x = msg.lParam as i16 as i32;
+	let active = SIZING.with_borrow(|v| v.as_ref().is_some_and(|s| s.h == h));
+	if active {
+		let cancel = matches!(
+			msg.message,
+			wm::WM_KEYDOWN | wm::WM_CLOSE | wm::WM_RBUTTONDOWN | frame::COMMAND | wm::WM_SIZE
+		);
+		if !cancel && !matches!(msg.message, wm::WM_MOUSEMOVE | wm::WM_LBUTTONUP) {
+			return msg.message == wm::WM_MOUSEWHEEL;
+		}
+		let mut r = RECT::default();
+		// SAFETY: 捕捉中の本文から幅だけを取得し、画面に再描画を要求する
+		unsafe {
+			wm::GetClientRect(h, &mut r);
+			g::InvalidateRect(h, null(), 0);
+		}
+		let result = SIZING.with_borrow_mut(|slot| {
+			let s = slot.as_mut()?;
+			let limit = (r.right - s.origin.0).clamp(1, 32768);
+			s.width = (s.size.0 + x - s.start).clamp(16.min(s.size.0).min(limit), limit);
+			if cancel || msg.message == wm::WM_LBUTTONUP {
+				slot.take()
+			} else {
+				None
+			}
+		});
+		// SAFETY: 借用解放後に自分の捕捉だけを解除する。カーソルはシステム所有
+		unsafe {
+			if let Some(s) = result {
+				if kb::GetCapture() == h {
+					kb::ReleaseCapture();
+					if !cancel && s.width != s.size.0 {
+						e.send(super::Action::ResizePicture(
+							s.path,
+							s.row,
+							s.line,
+							s.width as usize,
+						));
+					}
+				}
+			} else {
+				wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_SIZEWE));
+			}
+		}
+		return !cancel || msg.message == wm::WM_KEYDOWN && msg.wParam == kb::VK_ESCAPE as usize;
+	}
+	if msg.hwnd != h
+		|| !matches!(msg.message, wm::WM_LBUTTONDOWN | wm::WM_MOUSEMOVE)
+		|| e.drag.is_some()
+		|| e.cutting
+	{
+		return false;
+	}
+	let Some((row, index)) = picture_at(h, msg.lParam) else {
+		return false;
+	};
+	let Some(p) = image(h) else {
+		return false;
+	};
+	let Some(page) = p.view.pages.first().filter(|page| page.writable) else {
+		return false;
+	};
+	let Some(line) = page
+		.lines
+		.get(row.saturating_sub(p.view.layout.line(p.view.origin.0)))
+	else {
+		return false;
+	};
+	if !line.selection.as_ref().is_some_and(|r| !r.is_empty()) {
+		return false;
+	}
+	let pic = &p.view.pictures[index];
+	let mut r = RECT::default();
+	// SAFETY: 入力元の本文のクライアント幅に限り寸法を算出する
+	unsafe {
+		wm::GetClientRect(h, &mut r);
+	}
+	let size = pic.extent(r.right - p.margin, p.unit.0);
+	if x < p.margin + size.0 - 10.min(size.0) {
+		return false;
+	}
+	// SAFETY: UI スレッドで同じ本文を捕捉し、解放・取り消しまで対象を保持する
+	unsafe {
+		wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_SIZEWE));
+		if msg.message == wm::WM_LBUTTONDOWN {
+			e.click = None;
+			kb::SetCapture(h);
+			if kb::GetCapture() == h {
+				let top = (pic.start() as i64 - p.view.origin.0 as i64 + 1) * p.unit.0 as i64;
+				SIZING.replace(Some(Sizing {
+					h,
+					path: page.path.clone(),
+					row,
+					line: line.text.clone(),
+					origin: (p.margin, top as i32),
+					size,
+					start: x,
+					width: size.0,
+				}));
+			}
+		}
+	}
+	true
 }
 
 //------------------------------------------------------------------------------
@@ -502,7 +708,8 @@ pub(super) fn show(
 	);
 	let margin = unit.1 * gutter_columns(rows) as i32;
 	let origin = view.origin;
-	let im = Image {
+	let mut im = Image {
+		hover: None,
 		bold,
 		view,
 		side,
@@ -513,6 +720,7 @@ pub(super) fn show(
 		last,
 	};
 	IMAGES.with_borrow_mut(|v| {
+		im.hover = v.iter().find(|p| p.0 == h).and_then(|p| p.1.hover);
 		v.retain(|p| p.0 != h);
 		v.push((h, im.clone()));
 	});
@@ -697,6 +905,8 @@ impl Image {
 						edge(left, bottom - 2.min(high), w, 2.min(high));
 						edge(left, y, 2.min(w), high);
 						edge(left + w - 2.min(w), y, 2.min(w), high);
+						let grip = 10.min(w).min(high);
+						edge(left + w - grip, bottom - grip, grip, grip);
 					}
 				}
 				continue;
@@ -905,7 +1115,16 @@ impl Image {
 			// 行末の選択色に隠れないようカーソルは最後に描く
 			if active && page.pos.1 >= origin.1 && page.pos.1 - origin.1 <= self.size.1 {
 				let x = left + (page.pos.1 - origin.1) as i32 * dx;
-				paint(x, y, 2, dy, palette.caret, 0, "");
+				let width = caret_width(dy);
+				paint(
+					(x - width / 2).max(left),
+					y,
+					width,
+					dy,
+					palette.caret,
+					0,
+					"",
+				);
 				paint(x, dy - 3, dx, 3, palette.caret, 0, "");
 			}
 		}
@@ -945,6 +1164,30 @@ fn draw(h: HWND, dc: g::HDC) {
 			}
 			g::SelectObject(dst, wm::SendMessageW(h, wm::WM_GETFONT, 0, 0) as _);
 			let _ = std::panic::catch_unwind(|| im.draw(dst, rect));
+			SIZING.with_borrow(|slot| {
+				if let Some(s) = slot.as_ref().filter(|s| s.h == h) {
+					let (left, top) = s.origin;
+					let height =
+						(s.size.1 as i64 * s.width as i64 / s.size.0 as i64).clamp(1, 32768) as i32;
+					let mut outline = RECT {
+						left,
+						top: top.max(im.unit.0),
+						right: left + s.width,
+						bottom: (top + height).min(rect.bottom),
+					};
+					g::SetDCBrushColor(dst, Palette::new(theme::dark()).selection);
+					for _ in 0..2 {
+						g::FrameRect(dst, &outline, g::GetStockObject(g::DC_BRUSH));
+						g::InflateRect(&mut outline, -1, -1);
+					}
+				}
+			});
+			if let Some((row, index)) = im.hover.and_then(|lp| hit_table(&im, lp))
+				&& let Some(r) = cell_rect(h, row, index)
+			{
+				g::SetDCBrushColor(dst, if theme::dark() { 0x7878ff } else { 0x2020e0 });
+				g::FrameRect(dst, &r, g::GetStockObject(g::DC_BRUSH) as _);
+			}
 			// 描き終えた裏画面を一度に転送し、描画途中のちらつきを防ぐ
 			if buffer {
 				g::BitBlt(dc, 0, 0, rect.right, rect.bottom, dst, 0, 0, g::SRCCOPY);
@@ -1037,6 +1280,13 @@ unsafe extern "system" fn proc(
 				return 0;
 			}
 			wm::WM_NCDESTROY | wm::WM_CAPTURECHANGED | wm::WM_CANCELMODE => {
+				if SIZING.with_borrow(|v| v.as_ref().is_some_and(|s| s.h == h)) {
+					SIZING.replace(None);
+					g::InvalidateRect(h, null(), 0);
+					if msg == wm::WM_CANCELMODE && kb::GetCapture() == h {
+						kb::ReleaseCapture();
+					}
+				}
 				// 中断された編集欄の追跡だけを破棄し、他の欄には影響させない
 				if tracking(h) {
 					THUMB.set(None);
@@ -1064,6 +1314,7 @@ unsafe extern "system" fn proc(
 					im.ime(h);
 				}
 			}
+			cc::WM_MOUSELEAVE => hover_cell(h, None),
 			wm::WM_ERASEBKGND => return 1,
 			wm::WM_PAINT | wm::WM_PRINTCLIENT => {
 				let mut ps = g::PAINTSTRUCT::default();

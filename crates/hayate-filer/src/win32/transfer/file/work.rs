@@ -2,7 +2,7 @@
 /*!
  * - ファイル: work.rs
  * - 概要: 転送時に所有した作業ファイルの回収と、同期の読み戻し用ハンドルの照合を行います
- * - バージョン: 01.00.01
+ * - バージョン: 01.02.00
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -71,13 +71,26 @@ pub(super) fn cleanup_error(output: OwnedHandle, path: &Path, cause: io::Error) 
 			return cause;
 		}
 	}
-	io::Error::new(
-		cleanup.kind(),
-		format!(
-			"{cause}（作業ファイル {} の削除失敗: {cleanup}）",
-			path.display()
-		),
-	)
+	combined_error(path, cause, cleanup)
+}
+
+//------------------------------------------------------------------------------
+/** path の操作と回収の失敗を併記し、引数エラーに続く通信断も呼び出し側に伝えます */
+//------------------------------------------------------------------------------
+pub(super) fn combined_error(path: &Path, cause: io::Error, cleanup: io::Error) -> io::Error {
+	let detail = format!(
+		"{cause}（作業ファイル {} の削除失敗: {cleanup}）",
+		path.display()
+	);
+	if super::transient(&cause)
+		|| (cause.raw_os_error()
+			== Some(windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER as i32)
+			&& super::transient(&cleanup))
+	{
+		io::Error::new(cleanup.kind(), super::UncertainCommit(detail))
+	} else {
+		io::Error::new(cleanup.kind(), detail)
+	}
 }
 
 //------------------------------------------------------------------------------
@@ -133,7 +146,7 @@ fn open_matching(owner: &File, path: &Path) -> io::Result<File> {
  * 共有が FileIdInfo に未対応でもこの照合を使い、無効な番号や取得失敗では確定も回収もしません
  */
 //------------------------------------------------------------------------------
-fn identity(file: &File) -> io::Result<[u32; 3]> {
+pub(super) fn identity(file: &File) -> io::Result<[u32; 3]> {
 	let mut info = win::BY_HANDLE_FILE_INFORMATION::default();
 	// SAFETY: File が保持する有効なハンドルと書き込める構造体全体を同期呼び出し中だけ貸す
 	if unsafe { win::GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {

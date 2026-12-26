@@ -2,7 +2,7 @@
 /*!
  * - ファイル: copy_dialog.rs
  * - 概要: 通常コピーの進捗を表示し、主画面の操作を妨げずに中止を受け付けます
- * - バージョン: 01.04.00
+ * - バージョン: 01.06.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -49,6 +49,75 @@ pub(super) struct Display {
 }
 
 impl Display {
+	//------------------------------------------------------------------------------
+	/** UI で宛先 path と残り件数 count とサイズ・更新日時の一致数 same を表示し、明示的な選択だけを返します。閉じた場合は取り消します */
+	//------------------------------------------------------------------------------
+	pub(super) fn confirm(
+		&mut self,
+		ui: &Screen,
+		path: &std::path::Path,
+		count: usize,
+		same: usize,
+	) -> io::Result<transfer::Decision> {
+		use transfer::Decision;
+		use windows_sys::{Win32::UI::WindowsAndMessaging as wm, core::w};
+		self.window.take();
+		let t = ui.layout.language.labels();
+		super::workset_dialog::with_modal(
+			ui,
+			t.copy_title,
+			(536, if same > 0 { 260 } else { 220 }),
+			|m| {
+				let text = format!("{}   ({count})", t.ftp_overwrite);
+				m.place(w!("STATIC"), &text, 0, 1062, (12, 10, 512, 46))?;
+				m.place(
+					w!("EDIT"),
+					&path.to_string_lossy(),
+					wm::WS_TABSTOP | wm::WS_VSCROLL | (wm::ES_MULTILINE | wm::ES_READONLY) as u32,
+					1065,
+					(12, 58, 512, 66),
+				)?;
+				for (id, label, x, y) in [
+					(1, t.ssh_overwrite, 12, 138),
+					(3, t.sync_skipped, 186, 138),
+					(4, t.sync_overwrite_all, 12, 176),
+					(5, t.sync_skip_all, 186, 176),
+				] {
+					if count > 1 || id < 4 {
+						m.place(w!("BUTTON"), label, wm::WS_TABSTOP, id, (x, y, 164, 30))?;
+					}
+				}
+				if same > 0 {
+					m.place(
+						w!("BUTTON"),
+						&format!("{}  ({same})", t.copy_resume),
+						wm::WS_TABSTOP,
+						6,
+						(12, 214, 512, 32),
+					)?;
+				}
+				let cancel = m.place(
+					w!("BUTTON"),
+					t.key_cancel,
+					wm::WS_TABSTOP | wm::BS_DEFPUSHBUTTON as u32,
+					2,
+					(360, 138, 164, 30),
+				)?;
+				m.show(cancel);
+				Ok(
+					match m.next_action_fields(cancel, &[], None, &[1, 3, 4, 5, 6])? {
+						1 => Decision::Replace,
+						3 => Decision::Skip,
+						4 if count > 1 => Decision::ReplaceAll,
+						5 if count > 1 => Decision::SkipAll,
+						6 if same > 0 => Decision::Resume,
+						_ => Decision::Cancel,
+					},
+				)
+			},
+		)
+	}
+
 	//------------------------------------------------------------------------------
 	/** ui で開始時の destination と進捗を表示します。状態欄の案内が不要な間だけ None を返します */
 	//------------------------------------------------------------------------------
@@ -294,6 +363,7 @@ impl Window {
 		let details = match percent {
 			_ if snapshot.stopping && self.parts => labels.sync_stopping.to_owned(),
 			_ if snapshot.stopping => labels.copy_stopping.to_owned(),
+			_ if snapshot.retrying > 0 => format!("{}  ({})", labels.copy_retry, snapshot.retrying),
 			_ if !self.parts && preparation.is_some() => preparation.unwrap_or_default(),
 			Some(value) => format!(
 				"{value}%      {} / {}      {:.1} MiB/s",
@@ -342,4 +412,38 @@ pub(super) fn amount(bytes: u64) -> String {
 		value /= 1024.0;
 	}
 	format!("{value:.2} EiB")
+}
+
+//------------------------------------------------------------------------------
+/** UI で完了時の message と対象別の failures を読み取り専用で表示します。閉じても再実行しません */
+//------------------------------------------------------------------------------
+pub(super) fn failure(ui: &Screen, message: &str, failures: &str) -> io::Result<()> {
+	let labels = ui.layout.language.labels();
+	super::workset_dialog::with_modal(ui, labels.copy_failed, (600, 330), |m| {
+		let text = if failures.is_empty() {
+			message.to_owned()
+		} else {
+			format!(
+				"{}\r\n\r\n{failures}",
+				message.lines().next().unwrap_or_default()
+			)
+		};
+		let details = m.place(
+			w!("EDIT"),
+			&text,
+			wm::WS_TABSTOP | wm::WS_VSCROLL | (wm::ES_MULTILINE | wm::ES_READONLY) as u32,
+			1065,
+			(12, 12, 576, 262),
+		)?;
+		let close = m.place(
+			w!("BUTTON"),
+			labels.key_ok,
+			wm::WS_TABSTOP | wm::BS_DEFPUSHBUTTON as u32,
+			2,
+			(432, 286, 156, 30),
+		)?;
+		m.show(close);
+		m.next_action(close, Some(details), &[])?;
+		Ok(())
+	})
 }

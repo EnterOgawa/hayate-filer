@@ -2,7 +2,7 @@
 /*!
  * - ファイル: picture.rs
  * - 概要: ノートへのページ取り込みと画像の保存・プレビュー
- * - バージョン: 01.09.00
+ * - バージョン: 01.10.00
  * - 作成日: 2026/12/25
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -278,6 +278,8 @@ pub(in crate::win32::editor) struct Cache {
 /// 本文の一行を占める画像の表示範囲です
 #[derive(Clone)]
 struct Span {
+	/// 利用者が設定した表示幅です。未指定なら原寸を上限にします
+	width: Option<usize>,
 	/// 表の内容と現在の画面寸法での配置です
 	table: Option<(Arc<super::table::Table>, Arc<super::table::Geometry>)>,
 	/// 参照行の番号です
@@ -334,6 +336,8 @@ impl Layout {
 /// 可視領域と交差する画像です
 #[derive(Clone)]
 pub(in crate::win32::editor) struct Preview {
+	/// 本文で指定された画像幅です。表内では設定しません
+	width: Option<usize>,
 	/// 開始行です
 	top: usize,
 	/// 画像が占める画面上の行数です
@@ -401,6 +405,27 @@ pub(super) fn decode(bytes: &[u8]) -> io::Result<Vec<u8>> {
 	// SAFETY: 同じワーカー上で初期化成功一回に対応する
 	unsafe { RoUninitialize() };
 	result
+}
+
+//------------------------------------------------------------------------------
+/** 従来の画像行と表示幅付きの画像行だけを受け取り、数値以外のファイル名を拒否します */
+//------------------------------------------------------------------------------
+pub(in crate::win32::editor) fn reference(line: &str) -> Option<(&str, Option<usize>)> {
+	let value = line
+		.strip_prefix("![画像](.HayateNotesImages/")?
+		.strip_suffix(')')?;
+	let (name, width) = if let Some((name, size)) = value.split_once(" \"width=") {
+		let width = size.strip_suffix('"')?.parse::<usize>().ok()?;
+		if !(1..=32768).contains(&width) {
+			return None;
+		}
+		(name, Some(width))
+	} else {
+		(value, None)
+	};
+	let id = name.strip_suffix(".bmp")?;
+	(!id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_digit()))
+		.then_some((id, width))
 }
 
 impl Cache {
@@ -620,6 +645,7 @@ impl Cache {
 							used += bitmap.data.len();
 							if used <= MAX {
 								a.preview = Some(Preview {
+									width: None,
 									top: 0,
 									rows: 8,
 									image: Arc::new(bitmap),
@@ -628,6 +654,7 @@ impl Cache {
 						}
 					}
 					entries.push(Span {
+						width: None,
 						line,
 						top: 0,
 						rows: 1,
@@ -637,19 +664,14 @@ impl Cache {
 					});
 					continue;
 				}
-				let Some(id) = text
-					.strip_prefix("![画像](.HayateNotesImages/")
-					.and_then(|s| s.strip_suffix(".bmp)"))
-				else {
+				let Some((id, width)) = reference(&text) else {
 					continue;
 				};
-				if id.is_empty() || id.len() > 32 || !id.bytes().all(|b| b.is_ascii_digit()) {
-					continue;
-				}
 				let Ok(size) = self.dimensions(id) else {
 					continue;
 				};
 				entries.push(Span {
+					width,
 					table: None,
 					line,
 					top: 0,
@@ -674,7 +696,10 @@ impl Cache {
 				continue;
 			}
 			let (w, h) = s.size;
-			s.rows = (h * w.min(metrics.0)).div_ceil(w * metrics.1).max(1);
+			s.rows = (h * s.width.unwrap_or(w).min(metrics.0))
+				.min(32768 * w)
+				.div_ceil(w * metrics.1)
+				.max(1);
 			added += s.rows - 1;
 		}
 	}
@@ -729,6 +754,7 @@ impl Cache {
 			}
 			active.insert(id.clone(), image.clone());
 			out.push(Preview {
+				width: span.width,
 				top: span.top,
 				rows: span.rows,
 				image,
@@ -745,6 +771,7 @@ impl Preview {
 	//------------------------------------------------------------------------------
 	pub(super) fn dib(data: &[u8]) -> io::Result<Self> {
 		Ok(Self {
+			width: None,
 			top: 0,
 			rows: 8,
 			image: Arc::new(Bitmap::parse(data)?),
@@ -763,9 +790,9 @@ impl Preview {
 	pub(in crate::win32::editor) fn extent(&self, width: i32, dy: i32) -> (i32, i32) {
 		let b = &self.image;
 		let h = b.height.abs();
-		let scale = (width as f64 / b.width as f64)
-			.min((self.rows as i32 * dy) as f64 / h as f64)
-			.min(1.0);
+		let scale = (width.min(self.width.unwrap_or(b.width as usize) as i32) as f64
+			/ b.width as f64)
+			.min((self.rows as f64 * dy as f64) / h as f64);
 		let (w, high) = (
 			(b.width as f64 * scale).round() as i32,
 			(h as f64 * scale).round() as i32,

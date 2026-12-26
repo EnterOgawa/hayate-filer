@@ -2,7 +2,7 @@
 /*!
  * - ファイル: editor.rs
  * - 概要: 選択したテキストを非同期で編集し、比較表示と検索操作を管理します
- * - バージョン: 01.29.00
+ * - バージョン: 01.31.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -111,6 +111,10 @@ impl Click {
 
 /// 親と同じ UI スレッドで入力・表示だけを管理します
 pub(super) struct Editor {
+	/// 本文の表に重ねる入力欄と編集中のセルです
+	cell: Option<notes::table::Inline>,
+	/// 新規表を挿入した応答で最初のセルを開くためのページと候補行です
+	new_table: Option<(PathBuf, usize, String)>,
 	/// 結果画面を所有者より先に閉じます
 	results: Option<Results>,
 	/// 編集画面と子です
@@ -211,6 +215,8 @@ fn open_index(ui: &mut Screen, paths: Vec<PathBuf>) -> io::Result<usize> {
 		high: None,
 		drag: None,
 		click: None,
+		cell: None,
+		new_table: None,
 		next_size: None,
 		side: 0,
 	};
@@ -308,6 +314,9 @@ fn confirm(ui: &Screen, e: &Editor) -> bool {
 /** 全画面の完了と破棄許可を確認します。途中で取り消しても各文書を残します */
 //------------------------------------------------------------------------------
 pub(super) fn can_close(ui: &mut Screen) -> bool {
+	for e in &mut ui.editors {
+		notes::table::finish(e);
+	}
 	poll(ui);
 	// 一画面でも処理中か破棄の同意がなければ全ての編集画面を残す
 	if !ui.editors.iter().all(idle) || !ui.editors.iter().rev().all(|e| confirm(ui, e)) {
@@ -477,6 +486,7 @@ pub(super) fn poll_one(ui: &mut Screen, index: usize) {
 			e.stop.store(false, Ordering::Relaxed);
 		}
 		e.win.refresh(&e.view, &notice);
+		notes::table::refresh(e);
 	}
 	// 処理中に重なったサイズ変更は直近の寸法だけを空き次第送る
 	if e.pending == 0
@@ -590,6 +600,7 @@ pub(super) fn drop_notes(
 		);
 		return true;
 	};
+	notes::table::finish(e);
 	e.click = None;
 	focus(h, false);
 	e.send(Action::NoteDrop(row, paths));
@@ -638,6 +649,9 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 	else {
 		return false;
 	};
+	if ui.editors[index].win.notes.is_some() && grid::resize_picture(&mut ui.editors[index], msg) {
+		return true;
+	}
 	if notes::table::input(ui, index, msg) || notes::sidebar::tree::input(ui, index, msg) {
 		return true;
 	}

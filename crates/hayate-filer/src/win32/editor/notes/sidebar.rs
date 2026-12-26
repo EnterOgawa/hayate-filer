@@ -2,7 +2,7 @@
 /*!
  * - ファイル: sidebar.rs
  * - 概要: 既存の本文編集画面にノートのページツリーを配置
- * - バージョン: 01.09.00
+ * - バージョン: 01.13.00
  * - 作成日: 2026/12/25
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -36,8 +36,6 @@ const RESET: usize = 9247;
 pub(in crate::win32::editor) struct Sidebar {
 	/// ノートと利用者の識別欄です
 	label: HWND,
-	/// 表の新規作成ボタンです
-	table: HWND,
 	/// 外部ページ取得中の状態です
 	one: tree::one::State,
 	/// ページの階層です
@@ -123,6 +121,7 @@ pub(super) fn open(ui: &mut Screen, book: Book) -> io::Result<()> {
 			| cc::TVS_HASBUTTONS
 			| cc::TVS_LINESATROOT
 			| cc::TVS_HASLINES
+			| cc::TVS_TRACKSELECT
 			| cc::TVS_SHOWSELALWAYS,
 		TREE,
 	)?;
@@ -157,7 +156,6 @@ pub(super) fn open(ui: &mut Screen, book: Book) -> io::Result<()> {
 		search: None,
 		matches: HashMap::new(),
 		label,
-		table: button("＋表", 9260)?,
 		tree,
 		filtered: false,
 		drag: None,
@@ -190,6 +188,8 @@ impl Sidebar {
 			Action::NoteImage(..)
 				| Action::NoteFiles(..)
 				| Action::NoteTable(..)
+				| Action::RemoveTable(..)
+				| Action::ResizePicture(..)
 				| Action::NoteDrop(..)
 				| Action::Insert(..)
 				| Action::Delete(..)
@@ -219,8 +219,7 @@ impl Sidebar {
 	) -> io::Result<i32> {
 		let w = (width / 3).min(20 * u);
 		let pad = u / 3;
-		place(self.label, pad, pad, w - pad - 5 * u, 2 * u)?;
-		place(self.table, w - 5 * u, 0, 5 * u - pad, 2 * u)?;
+		place(self.label, pad, pad, w - 2 * pad, 2 * u)?;
 		let bw = (4 * u).min(w / 4);
 		place(self.controls[0], pad, 2 * u, w - 2 * bw - 2 * pad, 2 * u)?;
 		place(self.controls[1], w - 2 * bw, 2 * u, bw - pad, 2 * u)?;

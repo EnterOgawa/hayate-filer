@@ -2,7 +2,7 @@
 /*!
  * - ファイル: file.rs
  * - 概要: 通常ファイルを進捗通知付きでコピーし、同じフォルダで上書きせずに確定します
- * - バージョン: 01.05.02
+ * - バージョン: 01.09.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -26,13 +26,13 @@ use std::fs::File;
 use std::io;
 use std::os::windows::{
 	ffi::OsStrExt,
-	fs::MetadataExt,
+	fs::{MetadataExt, OpenOptionsExt},
 	io::{AsHandle, BorrowedHandle, OwnedHandle},
 };
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use windows_sys::Win32::Storage::FileSystem as win;
 
 use windows_sys::Win32::Foundation::{
@@ -70,7 +70,7 @@ pub(in crate::win32) fn network(path: &Path) -> bool {
 struct Progress<'a> {
 	/// ジョブ全体の停止要求。通知を待たずに完了した場合も確定前に検査します
 	stop: &'a AtomicBool,
-	/// 他のファイルと共有する実転送量（byte）。失敗・中断分も含めます
+	/// 他のファイルと共有する実転送量（byte）。失敗・中断時はこの試行分を戻します
 	bytes: &'a AtomicU64,
 	/// このファイルで加算済みの累計（byte）。ストリーム切替時にも維持します
 	reported: AtomicU64,
@@ -160,6 +160,8 @@ struct Staged {
  * - `stop`: ジョブ内で共有する停止要求。処理中に解除しません
  * - `bytes`: 他のワーカーと合算する実転送量（byte）。確定件数とは独立に更新します
  *
+ * - retrying: 通信復旧を待つワーカーの数です
+ *
  * # Returns
  *
  * 完成名への変更が成功すれば、以後の停止要求によらず成功を返します
@@ -176,8 +178,9 @@ pub(super) fn copy(
 	destination: &Path,
 	stop: &AtomicBool,
 	bytes: &AtomicU64,
+	retrying: &AtomicUsize,
 ) -> io::Result<()> {
-	copy_with(source, destination, stop, bytes, Method::Regular)
+	copy_with(source, destination, stop, bytes, Method::Regular, retrying)
 }
 
 //------------------------------------------------------------------------------
@@ -192,6 +195,7 @@ fn copy_with(
 	stop: &AtomicBool,
 	bytes: &AtomicU64,
 	method: Method,
+	retrying: &AtomicUsize,
 ) -> io::Result<()> {
 	// 既に停止したジョブでは、共有への接続や作業ファイルの作成を開始しない
 	if stop.load(Ordering::Relaxed) {
@@ -201,9 +205,144 @@ fn copy_with(
 	if source == destination {
 		return Err(io::ErrorKind::AlreadyExists.into());
 	}
-	let work = destination.with_file_name(work_name()?);
-	let staged = stage(source, destination, work, stop, bytes, method)?;
+	let staged = stage_retry(source, destination, stop, bytes, method, retrying)?;
 	commit(staged, stop)
+}
+
+/// 新規ファイルの改名または後始末で応答を失った際の診断
+#[derive(Debug)]
+struct UncertainCommit(String);
+
+impl std::fmt::Display for UncertainCommit {
+	//------------------------------------------------------------------------------
+	/** 元の診断を formatter へ出力し、書き込み結果を返します */
+	//------------------------------------------------------------------------------
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str(&self.0)
+	}
+}
+
+impl std::error::Error for UncertainCommit {}
+
+//------------------------------------------------------------------------------
+/** error が共有の一時的な通信障害を示す場合だけ真を返します */
+//------------------------------------------------------------------------------
+fn transient(error: &io::Error) -> bool {
+	use windows_sys::Win32::Foundation::*;
+	matches!(
+		error.raw_os_error().map(|n| n as u32),
+		Some(
+			ERROR_NETNAME_DELETED
+				| ERROR_BAD_NETPATH
+				| ERROR_SEM_TIMEOUT
+				| ERROR_TIMEOUT
+				| ERROR_UNEXP_NET_ERR
+				| ERROR_CONNECTION_ABORTED
+				| ERROR_NETWORK_UNREACHABLE
+				| ERROR_HOST_UNREACHABLE
+				| ERROR_CONNECTION_UNAVAIL
+				| ERROR_NOT_CONNECTED
+				| ERROR_NET_WRITE_FAULT
+		)
+	)
+}
+
+//------------------------------------------------------------------------------
+/** 新規確定時の通信断だけを判定し、通常の引数エラーや上書きの復旧失敗を除外します */
+//------------------------------------------------------------------------------
+pub(super) fn uncertain(error: &io::Error) -> bool {
+	error.get_ref().is_some_and(|e| e.is::<UncertainCommit>())
+}
+
+//------------------------------------------------------------------------------
+/** 未確定の dest は変更せず親だけを再照会します。progress の停止要求または復旧不能時は失敗を返します */
+//------------------------------------------------------------------------------
+pub(super) fn reconnect(dest: &Path, progress: &super::Progress) -> io::Result<()> {
+	let parent = dest.parent().ok_or(io::ErrorKind::InvalidInput)?;
+	retry_io(
+		&progress.stop,
+		&progress.retrying,
+		RETRY_DELAYS,
+		transient,
+		|| {
+			let meta = parent.symlink_metadata()?;
+			if meta.is_dir() && super::ordinary(&meta) {
+				Ok(())
+			} else {
+				Err(io::ErrorKind::InvalidInput.into())
+			}
+		},
+	)
+}
+
+/// 作業ファイル転送と読み取り専用の復旧確認に使う待ち秒数
+const RETRY_DELAYS: &[u64] = &[2, 5, 10, 20, 30, 30, 30];
+
+//------------------------------------------------------------------------------
+/** stop を監視して attempt の失敗を retryable で判定し、delays の秒数だけ retrying に待機を計上します。確定、退避、削除には使用しません */
+//------------------------------------------------------------------------------
+fn retry_io<T>(
+	stop: &AtomicBool,
+	retrying: &AtomicUsize,
+	delays: &[u64],
+	retryable: fn(&io::Error) -> bool,
+	mut attempt: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+	let mut waits = delays.iter();
+	loop {
+		if stop.load(Ordering::Relaxed) {
+			return Err(io::ErrorKind::Interrupted.into());
+		}
+		let error = match attempt() {
+			Ok(value) => return Ok(value),
+			Err(e) => e,
+		};
+		if !retryable(&error) {
+			return Err(error);
+		}
+		let Some(&seconds) = waits.next() else {
+			return Err(error);
+		};
+		retrying.fetch_add(1, Ordering::Relaxed);
+		for _ in 0..seconds * 10 {
+			if stop.load(Ordering::Relaxed) {
+				break;
+			}
+			std::thread::sleep(std::time::Duration::from_millis(100));
+		}
+		retrying.fetch_sub(1, Ordering::Relaxed);
+	}
+}
+
+//------------------------------------------------------------------------------
+/** 新規作業名への転送中だけ、通信断と排他作成の競合を再試行対象とします */
+//------------------------------------------------------------------------------
+fn retryable_stage(error: &io::Error) -> bool {
+	// SMB の作成応答が失われると、再接続後に同じ作業名が既存と報告される場合がある
+	transient(error) || error.kind() == io::ErrorKind::AlreadyExists
+}
+
+//------------------------------------------------------------------------------
+/** 専用コピーの作業名を試行ごとに新規発行し、成功した作業ファイルの所有権だけを返します */
+//------------------------------------------------------------------------------
+fn stage_retry(
+	source: &Path,
+	destination: &Path,
+	stop: &AtomicBool,
+	bytes: &AtomicU64,
+	method: Method,
+	retrying: &AtomicUsize,
+) -> io::Result<Staged> {
+	retry_io(stop, retrying, RETRY_DELAYS, retryable_stage, || {
+		stage(
+			source,
+			destination,
+			destination.with_file_name(work_name()?),
+			stop,
+			bytes,
+			method,
+		)
+	})
 }
 
 //------------------------------------------------------------------------------
@@ -308,6 +447,10 @@ fn transfer(
 			Err(error) => Err(error),
 		},
 	};
+	// 未確定の試行を進捗から引き、次の試行と二重に加算しない
+	if result.is_err() {
+		bytes.fetch_sub(progress.reported.load(Ordering::Relaxed), Ordering::Relaxed);
+	}
 	// 複製失敗に伴う OS の取消結果では、原因となったエラーを優先する
 	let error = match progress.output.into_inner() {
 		Some(Ok(output)) => return result.map(|()| output),
@@ -487,18 +630,27 @@ fn commit(staged: Staged, stop: &AtomicBool) -> io::Result<()> {
 	} else {
 		// 成功後は作業名を参照せず、完成したファイルのハンドルを閉じる
 		match rename_handle(staged.output.as_handle(), &staged.target) {
+
 			Ok(()) => return Ok(()),
 			Err(error) => error,
 		}
 	};
-	Err(work::cleanup_error(staged.output, &staged.path, error))
+	let lost = transient(&error);
+	let failure = work::cleanup_error(staged.output, &staged.path, error);
+	if lost {
+		return Err(io::Error::new(
+			failure.kind(),
+			UncertainCommit(failure.to_string()),
+		));
+	}
+	Err(failure)
 }
 
 //------------------------------------------------------------------------------
 /**
  * ワーカーで大容量ファイルを共有へ送ります。source と destination は選択時の絶対パスです。
  * sparse は列挙時のスパース属性で、未割り当て領域の維持に使います。
- * stop を監視し bytes に転送量を加算します。既存名は置換せず、中止と競合時には確定しません
+ * stop を監視し bytes に転送量、retrying に通信復旧待ちの件数を反映します。既存名は置換せず、中止と競合時には確定しません
  */
 //------------------------------------------------------------------------------
 pub(super) fn copy_large(
@@ -507,8 +659,151 @@ pub(super) fn copy_large(
 	sparse: bool,
 	stop: &AtomicBool,
 	bytes: &AtomicU64,
+	retrying: &AtomicUsize,
 ) -> io::Result<()> {
-	copy_with(source, destination, stop, bytes, Method::Large { sparse })
+	copy_with(
+		source,
+		destination,
+		stop,
+		bytes,
+		Method::Large { sparse },
+		retrying,
+	)
+}
+
+/// 上書きの承認対象です。パスが同じでも実体、内容の更新、属性変更があれば置換しません
+#[derive(PartialEq, Eq)]
+pub(super) struct Stamp {
+	/// ボリュームとファイル番号です
+	id: [u32; 3],
+	/// 作成日時、更新日時、長さと属性です
+	state: (u64, u64, u64, u32),
+}
+
+impl Stamp {
+	//------------------------------------------------------------------------------
+	/** 再開時の省略を許可するため、列挙時の長さと最終更新日時が完全一致するかを返します */
+	//------------------------------------------------------------------------------
+	pub(super) fn matches(&self, source: &std::fs::Metadata) -> bool {
+		self.state.1 == source.last_write_time() && self.state.2 == source.file_size()
+	}
+
+	//------------------------------------------------------------------------------
+	/** リンクをたどらず path を識別します。確定時だけ変更・削除を排他にして改名権限を要求します */
+	//------------------------------------------------------------------------------
+	fn open(path: &Path, commit: bool) -> io::Result<(File, Self)> {
+		let mut options = File::options();
+		options.custom_flags(win::FILE_FLAG_OPEN_REPARSE_POINT);
+		if commit {
+			options
+				.access_mode(win::FILE_READ_ATTRIBUTES | win::DELETE)
+				.share_mode(win::FILE_SHARE_READ);
+		} else {
+			options.access_mode(win::FILE_READ_ATTRIBUTES);
+		}
+		let file = options.open(path)?;
+		let id = work::identity(&file)?;
+		let m = file.metadata()?;
+		let state = (
+			m.creation_time(),
+			m.last_write_time(),
+			m.file_size(),
+			m.file_attributes(),
+		);
+		Ok((file, Self { id, state }))
+	}
+
+	//------------------------------------------------------------------------------
+	/** 確認前の宛先を記録し、別名を通した自己コピーは拒否します */
+	//------------------------------------------------------------------------------
+	pub(super) fn capture(source: &Path, dest: &Path) -> io::Result<Self> {
+		let (_, expected) = Self::open(dest, false)?;
+		if source.canonicalize()? == dest.canonicalize()? {
+			return Err(io::ErrorKind::AlreadyExists.into());
+		}
+		Ok(expected)
+	}
+
+	//------------------------------------------------------------------------------
+	/** 新規コピーと同じ方法で転送し、retrying に通信復旧待ちの件数を反映します。承認後に変わった宛先や中止時には作業ファイルだけを回収します */
+	//------------------------------------------------------------------------------
+	pub(super) fn replace(
+		&self,
+		source: &Path,
+		dest: &Path,
+		large: Option<bool>,
+		stop: &AtomicBool,
+		bytes: &AtomicU64,
+		retrying: &AtomicUsize,
+	) -> io::Result<()> {
+		// 読み取り専用の既存ファイルは変更しない。大きな作業ファイルも作成せず次の項目に進む
+		if self.state.3 & win::FILE_ATTRIBUTE_READONLY != 0 {
+			return Err(io::Error::from_raw_os_error(
+				windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32,
+			));
+		}
+		let method = large.map_or(Method::Regular, |sparse| Method::Large { sparse });
+		let staged = stage_retry(source, dest, stop, bytes, method, retrying)?;
+		match self.install(&staged, dest, stop) {
+			Ok((old, backup)) => Self::discard(old, backup),
+			Err(e) => Err(work::cleanup_error(staged.output, &staged.path, e)),
+		}
+	}
+
+	//------------------------------------------------------------------------------
+	/** 退避から確定または復元までは中断しません。第三者の出力は置換せず、復元失敗時は退避先を返します */
+	//------------------------------------------------------------------------------
+	fn install(
+		&self,
+		staged: &Staged,
+		dest: &Path,
+		stop: &AtomicBool,
+	) -> io::Result<(File, PathBuf)> {
+		let backup = dest.with_file_name(format!("{}.bak", work_name()?));
+		let mut name = wide_path(&backup)?;
+		name.pop();
+		let (old, current) = Self::open(dest, true)?;
+		if &current != self {
+			return Err(io::Error::from_raw_os_error(
+				windows_sys::Win32::Foundation::ERROR_FILE_INVALID as i32,
+			));
+		}
+		if stop.load(Ordering::Relaxed) {
+			return Err(io::ErrorKind::Interrupted.into());
+		}
+		rename_handle(old.as_handle(), &name)?;
+		if let Err(e) = rename_handle(staged.output.as_handle(), &staged.target) {
+			rename_handle(old.as_handle(), &staged.target).map_err(|restore| {
+				io::Error::other(format!("{e}  {restore}  {}", backup.display()))
+			})?;
+			return Err(e);
+		}
+		Ok((old, backup))
+	}
+
+	//------------------------------------------------------------------------------
+	/** 完成品の確定後は退避した old だけを削除し、失敗時は退避名 backup を返します */
+	//------------------------------------------------------------------------------
+	fn discard(old: File, backup: PathBuf) -> io::Result<()> {
+		let info = win::FILE_DISPOSITION_INFO { DeleteFile: true };
+		// SAFETY: 照合して退避した旧実体のハンドルに限り、初期化済みの削除要求を同期で渡す
+		if unsafe {
+			win::SetFileInformationByHandle(
+				std::os::windows::io::AsRawHandle::as_raw_handle(&old),
+				win::FileDispositionInfo,
+				(&raw const info).cast(),
+				size_of::<win::FILE_DISPOSITION_INFO>() as u32,
+			)
+		} == 0
+		{
+			return Err(io::Error::other(format!(
+				"{}  {}",
+				backup.display(),
+				io::Error::last_os_error()
+			)));
+		}
+		Ok(())
+	}
 }
 
 /// 拡張引数の拒否と転送開始後の失敗を区別します

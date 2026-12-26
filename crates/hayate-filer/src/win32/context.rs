@@ -2,7 +2,7 @@
 /*!
  * - ファイル: context.rs
  * - 概要: ファイル一覧の右クリックとキー操作を同じ選択対象に適用します
- * - バージョン: 01.30.00
+ * - バージョン: 01.31.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -776,13 +776,14 @@ pub(super) fn search_menu(
 //------------------------------------------------------------------------------
 /**
  * ツリーで確定した path と画面座標 point に対し、UI スレッドで専用メニューを開きます。
- * ui の選択は開く操作だけで変え、PC・ドライブとシェル操作は jobs に渡します。
+ * ui の選択は開く操作だけで変え、転送中のドライブ照会は drive_jobs、通常操作は jobs に渡します。
  * 取消では操作せず、メニュー生成や画面更新の失敗は呼び出し元へ返します
  */
 //------------------------------------------------------------------------------
 pub(super) fn tree_menu(
 	ui: &mut Screen,
 	jobs: &mut Jobs,
+	drive_jobs: &mut Jobs,
 	path: PathBuf,
 	point: POINT,
 ) -> io::Result<()> {
@@ -842,8 +843,9 @@ pub(super) fn tree_menu(
 	};
 	// SAFETY: クリップボードを開かず、現在の変更番号だけを取得します
 	let sequence = unsafe { DataExchange::GetClipboardSequenceNumber() };
-	jobs.submit(
+	jobs.submit_menu(
 		ui,
+		drive_jobs,
 		Request {
 			id,
 			paths,

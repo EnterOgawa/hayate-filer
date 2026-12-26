@@ -2,7 +2,7 @@
 /*!
  * - ファイル: session.rs
  * - 概要: テキスト編集のディスク操作、検索、表示用の読み出しを専用スレッドで直列化します
- * - バージョン: 01.23.00
+ * - バージョン: 01.26.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -90,6 +90,10 @@ pub(super) enum Action {
 	NoteRoot(PathBuf),
 	/// 編集画面で確定した表です
 	NoteTable(Box<super::notes::table::Edit>),
+	/// 右クリックしたページ、論理行、確定後の表データが一致するときだけ表を削除します
+	RemoveTable(PathBuf, usize, String),
+	/// ドラッグ開始時のページ、行、画像参照と確定幅です
+	ResizePicture(PathBuf, usize, String, usize),
 	/// 本文の現在位置に画像を挿入します
 	NoteImage(Vec<u8>),
 	/// 本文と原本を残して添付するファイルです
@@ -384,7 +388,7 @@ impl Session {
 		Ok(())
 	}
 	//------------------------------------------------------------------------------
-	/** 操作結果を `out` に記録します。入出力失敗時も編集内容を保ち、検索欄の要求には必ず応答します */
+	/** 操作結果を `out` に記録し、既存表の編集では表示位置を保持します。入出力失敗時も編集内容を保ち、検索欄の要求には必ず応答します */
 	//------------------------------------------------------------------------------
 	fn perform(&mut self, action: Action, out: &mut Reply) -> io::Result<()> {
 		let t = self.t;
@@ -485,7 +489,9 @@ impl Session {
 				_ => false,
 			};
 			if blocked {
-				out.notice="表はダブルクリックで編集できます。削除は表をクリックして Delete を押してください。".into();
+				out.notice =
+					"表はクリックで編集できます。削除は右クリックで「表を削除」を選んでください。"
+						.into();
 				return Ok(());
 			}
 		}
@@ -536,6 +542,53 @@ impl Session {
 			Action::Move(k, c, s, rect) => {
 				b.navigate(k, c, s, rect || self.box_mode, self.size.0)?
 			}
+			Action::ResizePicture(path, row, expected, width) => {
+				if self.pictures.is_none() || !b.doc.writable() {
+					return Err(io::ErrorKind::PermissionDenied.into());
+				}
+				let Some((id, _)) = super::notes::picture::reference(&expected) else {
+					return Err(io::ErrorKind::InvalidInput.into());
+				};
+				if b.path != path
+					|| row >= b.doc.len()
+					|| b.doc.line(row)? != expected
+					|| !(1..=32768).contains(&width)
+				{
+					return Err(io::Error::other(
+						"画像が変更されたためサイズを変更できません。",
+					));
+				}
+				let line = format!("![画像](.HayateNotesImages/{id}.bmp \"width={width}\")");
+				b.select((row, 0), true)?;
+				b.insert(&line, false)?;
+				b.select((row, 0), true)?;
+				let top = self.layout().screen(row);
+				self.origin.0 = self.origin.0.min(top);
+				return Ok(());
+			}
+			Action::RemoveTable(path, row, expected) => {
+				if self.pictures.is_none() || !b.doc.writable() {
+					return Err(io::ErrorKind::PermissionDenied.into());
+				}
+				if b.path != path
+					|| row >= b.doc.len()
+					|| b.doc.line(row)? != expected
+					|| !expected.starts_with("!HayateTable1|")
+				{
+					return Err(io::Error::other("表が変更されたため削除しませんでした。"));
+				}
+				// 表だけの行と改行をまとめて置換し、周囲の行の内容を維持する
+				if row + 1 < b.doc.len() {
+					b.locate((row, 0), false, false)?;
+					b.locate((row + 1, 0), true, false)?;
+				} else if row > 0 {
+					b.locate((row - 1, usize::MAX), false, false)?;
+					b.locate((row, usize::MAX), true, false)?;
+				} else {
+					b.select((row, 0), true)?;
+				}
+				b.insert("", false)?;
+			}
 			Action::NoteTable(edit) => {
 				let edit = *edit;
 				let cache = self.pictures.as_ref().ok_or(io::ErrorKind::InvalidInput)?;
@@ -561,7 +614,10 @@ impl Session {
 						}
 						b.locate(b.pos, false, false)?;
 						let prefix = if b.pos.1 == 0 { "" } else { "\n" };
-						b.insert(&format!("{prefix}{line}\n"), false)
+						let first = row + usize::from(!prefix.is_empty());
+						b.insert(&format!("{prefix}{line}\n"), false)?;
+						// 画面より高い表でも最初のセルを表示して編集できるようにする
+						b.locate((first, 0), false, false)
 					}
 				})();
 				if result.is_err() {
@@ -571,7 +627,9 @@ impl Session {
 				}
 				result?;
 				if let Some((row, _)) = edit.original {
-					b.locate((row, 0), false, false)?
+					b.locate((row, 0), false, false)?;
+					// セルの移動中に表の先頭へ戻さない
+					return Ok(());
 				}
 			}
 			Action::NoteDrop(row, paths) => {

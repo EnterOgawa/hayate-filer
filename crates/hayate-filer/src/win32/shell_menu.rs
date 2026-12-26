@@ -2,7 +2,7 @@
 /*!
  * - ファイル: shell_menu.rs
  * - 概要: PC、ドライブ、一覧の選択項目とフォルダ背景の操作を Windows シェルへ渡します
- * - バージョン: 01.08.00
+ * - バージョン: 01.09.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -676,6 +676,35 @@ fn track(owner: &Owner, popup: &Popup, point: POINT) -> i32 {
 		unsafe { wm::SetForegroundWindow(previous) };
 	}
 	selected
+}
+
+//------------------------------------------------------------------------------
+/**
+ * 閲覧用 STA で paths のドライブ一件に対し point に labels のプロパティだけを提示します。
+ * 取消では何も実行せず、割り当て変更や表示失敗は呼び出し側へ返します
+ */
+//------------------------------------------------------------------------------
+pub(super) fn drive_properties_menu(
+	paths: &[PathBuf],
+	labels: &Labels,
+	point: POINT,
+) -> io::Result<()> {
+	let (_, letter) =
+		native_drive_root(paths, Action::Native).ok_or(io::ErrorKind::InvalidInput)?;
+	let mapping = drive_mapping(letter)?;
+	let owner = dialog_owner(point)?;
+	let popup = Popup::new()?;
+	let text = super::wide(labels.context_properties);
+	// SAFETY: この STA が所有するメニューへ、呼び出し中有効な終端付き表示名を複製させる
+	super::frame::check(unsafe { wm::AppendMenuW(popup.0, wm::MF_STRING, 1, text.as_ptr()) })?;
+	let selected = super::theme::menu::track(owner.0, popup.0, || track(&owner, &popup, point));
+	if selected != 1 {
+		return Err(io::ErrorKind::Interrupted.into());
+	}
+	if drive_mapping(letter)? != mapping {
+		return Err(io::Error::from_raw_os_error(ERROR_MEDIA_CHANGED as i32));
+	}
+	invoke(paths, Action::Properties, point)
 }
 
 //------------------------------------------------------------------------------

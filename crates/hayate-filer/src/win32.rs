@@ -2,7 +2,7 @@
 /*!
  * - ファイル: win32.rs
  * - 概要: 共有ツリーと各ペインの表示要求を UI スレッドで調停します
- * - バージョン: 01.82.00
+ * - バージョン: 01.83.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -538,6 +538,8 @@ pub(super) fn run(
 	let mut jobs = file_job::Jobs::new(ui.frame.handle);
 	// 転送処理の完了を待たずにファイルや端末を開く。専用 STA は必要になった時点で生成する
 	let mut opening = file_job::Jobs::new(ui.frame.handle);
+	// ドライブの照会中も関連付け起動を受け付ける。転送中の右クリック時にだけ STA を起動する
+	let mut drive_jobs = file_job::Jobs::new(ui.frame.handle);
 	let mut hex_editor = None;
 	let mut notes = None;
 	let mut basket = None;
@@ -654,6 +656,7 @@ pub(super) fn run(
 					| viewer::closing(&mut viewer)
 					| jobs.closing()
 					| opening.closing()
+					| drive_jobs.closing()
 					|| rename::busy(&ui)
 					|| ui.pdf_job.is_some()
 					|| captures.saving()
@@ -773,7 +776,7 @@ pub(super) fn run(
 					ui.paths
 						.menu_target(ui.tree, msg.lParam, msg.message == wm::WM_RBUTTONUP)
 				{
-					context::tree_menu(&mut ui, &mut jobs, path, point)?;
+					context::tree_menu(&mut ui, &mut jobs, &mut drive_jobs, path, point)?;
 				}
 			}
 			frame::CONTEXT if msg.hwnd == window && !closing => {
@@ -794,7 +797,7 @@ pub(super) fn run(
 							},
 							sequence: 0,
 						};
-						jobs.submit(&mut ui, request)?;
+						jobs.submit_menu(&mut ui, &mut drive_jobs, request)?;
 					}
 					continue;
 				}
@@ -887,7 +890,10 @@ pub(super) fn run(
 				// 編集欄からの変更通知をボタン操作と区別する
 				if msg.wParam <= u16::MAX as usize && command(&mut ui, msg.wParam)? {
 					// 各処理の終了を確認してから所有画面を解放する
-					if ftp::closing(&mut ui.ftp) | jobs.closing() | opening.closing()
+					if ftp::closing(&mut ui.ftp)
+						| jobs.closing()
+						| opening.closing()
+						| drive_jobs.closing()
 						|| rename::busy(&ui)
 						|| ui.pdf_job.is_some()
 						|| ui.favorites.busy()
@@ -954,6 +960,7 @@ pub(super) fn run(
 					}
 				}
 				opening.poll(&mut ui)?;
+				drive_jobs.poll(&mut ui)?;
 				jobs.poll(&mut ui)?;
 				// 終了中は監視通知からの再列挙を抑える
 				if !closing {
@@ -981,6 +988,7 @@ pub(super) fn run(
 					&& ui.ftp.is_none()
 					&& !jobs.closing()
 					&& !opening.closing()
+					&& !drive_jobs.closing()
 					&& !rename::busy(&ui)
 					&& ui.pdf_job.is_none()
 					&& !captures.saving()

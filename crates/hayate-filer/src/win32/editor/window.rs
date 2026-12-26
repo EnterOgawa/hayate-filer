@@ -2,7 +2,7 @@
 /*!
  * - ファイル: window.rs
  * - 概要: 独自テキスト編集画面、検索・置換欄と関数一覧を配置します
- * - バージョン: 01.12.00
+ * - バージョン: 01.13.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -181,7 +181,12 @@ impl Window {
 				&frame,
 				w!("STATIC"),
 				"",
-				wm::WS_TABSTOP | wm::WS_BORDER | wm::WS_VSCROLL | wm::WS_HSCROLL | SS_NOTIFY,
+				wm::WS_CLIPCHILDREN
+					| wm::WS_TABSTOP
+					| wm::WS_BORDER
+					| wm::WS_VSCROLL
+					| wm::WS_HSCROLL
+					| SS_NOTIFY,
 				BASE + i,
 			)?;
 			grid::init(h)?;

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: deletion.rs
  * - 概要: 削除先を判定し、ごみ箱への移動と確認済みの完全削除を行います
- * - バージョン: 01.07.00
+ * - バージョン: 01.10.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -78,6 +78,10 @@ fn reserve(path: &Path, ask: &Ask<'_>) -> io::Result<(File, Identity)> {
 }
 
 use super::super::{Screen, recycle, shell_menu, workset_dialog};
+use std::sync::{
+	Arc,
+	atomic::{AtomicUsize, Ordering},
+};
 use std::{
 	ffi::OsString,
 	fs::{self, File},
@@ -191,6 +195,8 @@ enum Selection {
 
 /// 選択したパスと共有の接続先、実行する対象の組です
 pub(super) struct Plan {
+	/// 完全削除に成功した項目数だけを UI へ伝えます
+	pub(super) completed: Arc<AtomicUsize>,
 	/// UI の選択を再取得せず、開始時の順番で扱います
 	paths: Vec<PathBuf>,
 	/// ネットワークの場合だけ、割り当てを解決した UNC パスを保持します
@@ -325,6 +331,7 @@ impl Plan {
 			paths,
 			remote,
 
+			completed: Arc::default(),
 			permanent: id == super::PERMANENT,
 			selection,
 		})
@@ -348,6 +355,7 @@ impl Plan {
 			paths: vec![path],
 
 			remote,
+			completed: Arc::default(),
 			permanent,
 			selection: Selection::Identified(vec![identity]),
 		})
@@ -416,6 +424,7 @@ impl Plan {
 		workset_dialog::question_for(ui, owner, t.recycle_title, &message)
 	}
 
+
 	//------------------------------------------------------------------------------
 	/** 確認済みの操作を専用 STA で続行します。ask の取消時は完了分を残し後続を中止します */
 	//------------------------------------------------------------------------------
@@ -435,14 +444,14 @@ impl Plan {
 		// 共有は再割り当てを検出し、検査済みの UNC 名だけを使用する
 		if let Some(folder) = self.remote {
 			let paths = targets(&self.paths, &folder, mapping)?;
-			remove(&paths, &identities, ask)?;
+			remove(&paths, &identities, ask, &self.completed)?;
 		// 明示的な完全削除ではドライブの種別も再確認する
 		} else if self.permanent {
 			// 確認がローカル向けだった場合は共有の項目に触れない
 			if resolve(&self.paths, mapping)?.is_some() {
 				return Err(io::ErrorKind::NotConnected.into());
 			}
-			remove(&self.paths, &identities, ask)?;
+			remove(&self.paths, &identities, ask, &self.completed)?;
 		} else {
 			// 途中で識別できない項目があれば、確保済みの全件を閉じてシェルには渡さない
 			let files = self
@@ -484,17 +493,22 @@ fn targets(
 //------------------------------------------------------------------------------
 /**
  * ワーカーで選択順の paths と承認済みの identities を全件照合してから完全削除します。
- * 不一致時は開始せず、実行中の差し替えや失敗では当該項目以降の削除を中止します
+ * 成功した項目だけを completed に加算します。不一致時は開始せず、実行中の差し替えや失敗では当該項目以降の削除を中止します
  */
 //------------------------------------------------------------------------------
-fn remove(paths: &[PathBuf], identities: &[Identity], ask: &Ask<'_>) -> io::Result<()> {
+fn remove(
+	paths: &[PathBuf],
+	identities: &[Identity],
+	ask: &Ask<'_>,
+	completed: &AtomicUsize,
+) -> io::Result<()> {
 	for (path, expected) in paths.iter().zip(identities).skip(1) {
 		expected.verify(path, false)?;
 	}
 	// 今回すべての承認はこの選択範囲の読み取り専用だけに適用する
 	let mut all = false;
 	for (path, expected) in paths.iter().zip(identities) {
-		force::tree(path, expected, &mut all, ask)?;
+		force::tree(path, expected, &mut all, ask, completed)?;
 	}
 	Ok(())
 }

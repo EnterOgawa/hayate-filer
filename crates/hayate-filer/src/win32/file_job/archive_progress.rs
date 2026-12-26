@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: archive_progress.rs
- * - 概要: 圧縮・解凍中の対象と、総量を必要としない進捗バーを表示します
- * - バージョン: 01.00.01
+ * - 概要: 圧縮・解凍・完全削除の状況と、総量を必要としない進捗バーを表示します
+ * - バージョン: 01.01.00
  * - 作成日: 2026/12/21
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -19,7 +19,14 @@
  */
 //------------------------------------------------------------------------------
 
-use std::io;
+use std::{
+	io,
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
+	time::Instant,
+};
 
 use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_NOPREFIX};
 use windows_sys::Win32::UI::{Controls as cc, WindowsAndMessaging as wm};
@@ -32,13 +39,23 @@ use super::{COMPRESS, EXTRACT, Task};
 const BAR: usize = 1200;
 const DETAILS: usize = 1201;
 
-/// 操作開始時の対象だけを示し、完了回収時に画面と子のタイマーをまとめて破棄します
+/// 総数の事前走査を必要としない操作です
+enum Operation {
+	/// 書庫の圧縮です
+	Compress,
+	/// 書庫の解凍です
+	Extract,
+	/// 完全削除の成功件数と表示間隔を測る起点です
+	Delete(Arc<AtomicUsize>, Instant),
+}
+
+/// 操作の進捗を示し、完了回収時に画面と子のタイマーをまとめて破棄します
 pub(super) struct Display {
-	/// 解凍のとき真、圧縮のとき偽です
-	extracting: bool,
+	/// 操作開始時に確定した種類です
+	operation: Operation,
 	/// 単一対象の表示名です。複数のときは選択件数を表示します
 	name: Option<String>,
-	/// 受理時に確定したファイルとフォルダの合計件数です
+	/// 書庫操作の対象数または画面に反映した削除件数です
 	count: usize,
 	/// 表示を試みた言語です。初回表示前だけ None です
 	language: Option<Language>,
@@ -48,6 +65,38 @@ pub(super) struct Display {
 
 impl Display {
 	//------------------------------------------------------------------------------
+	/** 完全削除の成功件数 completed を共有し、短い操作での画面の点滅を防ぎます */
+	//------------------------------------------------------------------------------
+	pub(super) fn deletion(completed: Arc<AtomicUsize>) -> Self {
+		Self {
+			operation: Operation::Delete(completed, Instant::now()),
+			name: None,
+			count: 0,
+			language: None,
+			window: None,
+		}
+	}
+
+	//------------------------------------------------------------------------------
+	/** UI スレッドで確認の前後に show に従い表示を切り替えます。閉じた画面は復元しません */
+	//------------------------------------------------------------------------------
+	pub(super) fn visible(&self, show: bool) {
+		if let Some(window) = &self.window {
+			// SAFETY: 同じスレッドが保持する進捗画面の表示だけを変更する
+			unsafe {
+				wm::ShowWindow(
+					window.handle,
+					if show {
+						wm::SW_SHOWNOACTIVATE
+					} else {
+						wm::SW_HIDE
+					},
+				);
+			}
+		}
+	}
+
+	//------------------------------------------------------------------------------
 	/** 依頼 task が圧縮または解凍の場合だけ、入力したパスワードを含まない表示情報を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn prepare(task: &Task) -> Option<Self> {
@@ -56,9 +105,9 @@ impl Display {
 			return None;
 		};
 		// 形式別の圧縮は同じ案内にまとめ、その他の操作を除外する
-		let extracting = match job.id {
-			EXTRACT => true,
-			COMPRESS.. => false,
+		let operation = match job.id {
+			EXTRACT => Operation::Extract,
+			COMPRESS.. => Operation::Compress,
 			_ => return None,
 		};
 		// 複数書庫の途中でも先頭の書庫だけを処理中と誤認させない
@@ -69,7 +118,7 @@ impl Display {
 			_ => None,
 		};
 		Some(Self {
-			extracting,
+			operation,
 			name,
 			count: job.paths.len(),
 			language: None,
@@ -78,36 +127,49 @@ impl Display {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで初回と ui の言語変更時に画面を更新し、表示失敗時も状態欄用の案内を返します */
+	/** UI スレッドで初回と件数または ui の言語変更時に画面を更新し、表示失敗時も状態欄用の案内を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn refresh(&mut self, ui: &Screen) -> Option<String> {
 		let language = ui.layout.language;
-		// アニメーションは標準部品で進むので、同じ文言をタイマーごとに設定しない
-		if self.language == Some(language) {
+		let labels = language.labels();
+		let changed = self.language != Some(language);
+		// 画面の更新頻度を抑え、削除側では件数以外のデータを同期しない
+		if let Operation::Delete(completed, at) = &mut self.operation {
+			if at.elapsed().as_millis() < 300 {
+				return None;
+			}
+			*at = Instant::now();
+			let count = completed.load(Ordering::Relaxed);
+			if !changed && self.count == count {
+				return None;
+			}
+			self.count = count;
+		} else if !changed {
 			return None;
 		}
-		let labels = language.labels();
-		// 操作の種類を画面と状態欄の両方で区別する
-		let action = if self.extracting {
-			labels.archive_extracting
-		} else {
-			labels.archive_compressing
+		let action = match self.operation {
+			Operation::Extract => labels.archive_extracting,
+			Operation::Compress => labels.archive_compressing,
+			Operation::Delete(..) => labels.deleting,
 		};
 		let title = format!("{action} — {}", crate::TITLE);
 		// 名前は翻訳せず、件数の場合だけ言語に合わせて単位を付ける
 		let text = match &self.name {
 			Some(name) => format!("{action}   {name}"),
 			None => {
-				let items = labels
-					.archive_items
-					.replace("{count}", &self.count.to_string());
+				let items = (if matches!(self.operation, Operation::Delete(..)) {
+					labels.delete_completed
+				} else {
+					labels.archive_items
+				})
+				.replace("{count}", &self.count.to_string());
 				format!("{action}   {items}")
 			}
 		};
 		// 表示できない場合は画面だけを破棄し、状態欄と処理結果の回収を維持する
 		if self.language.replace(language).is_none() {
 			self.window = open(ui, &title, &text).ok();
-		// 言語変更時は開いたままの画面だけを更新する
+		// 件数や言語の変更時は開いたままの画面だけを更新する
 		} else if let Some(window) = &self.window
 			&& update(window, &title, &text).is_err()
 		{
@@ -117,7 +179,7 @@ impl Display {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで進捗画面宛ての msg だけを処理して真を返します。閉じても書庫操作は続けます */
+	/** UI スレッドで進捗画面宛ての msg だけを処理して真を返します。閉じても処理は続けます */
 	//------------------------------------------------------------------------------
 	pub(super) fn input(&mut self, msg: &wm::MSG) -> bool {
 		// 開いていないときは他の画面の入力に関与しない

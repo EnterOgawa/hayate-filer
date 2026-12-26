@@ -2,7 +2,7 @@
 /*!
  * - ファイル: file_job.rs
  * - 概要: 一覧で確定したファイル操作を専用スレッドで直列に実行します
- * - バージョン: 01.36.00
+ * - バージョン: 01.41.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -102,7 +102,7 @@ enum Task {
 	Pages(Vec<PathBuf>, String),
 	/// 分割・結合の確定入力と進捗です
 	Parts(super::pdf_pages_dialog::Parts, Arc<transfer::Progress>),
-	/// PC とドライブは依頼時の言語と配色で専用メニューを開きます
+	/// PC とドライブは依頼時の言語と配色で専用メニューを開き、PROPERTIES はドライブ照会だけを許します
 	Compact(Request, &'static crate::language::Labels, bool),
 	/// 貼り付け専用の進捗共有先を持ちます
 	Paste(Paste, Arc<transfer::Progress>),
@@ -129,8 +129,10 @@ enum Paste {
 	},
 }
 
-/// 確認が必要な場合は削除を保留したまま UI へ返します
+/// 確認が必要な場合は削除やコピーを保留したまま UI へ返します
 enum Outcome {
+	/// 宛先と未回答件数を渡し、UI が終了した場合は取り消します
+	Overwrite(PathBuf, usize, usize, SyncSender<transfer::Decision>),
 	/// 削除中の照会です。画面を閉じるときは承認せずに返信を破棄します
 	Blocked(PathBuf, deletion::Issue, SyncSender<deletion::Answer>),
 	/// 判定後に UI で開く文書または動画です
@@ -215,7 +217,7 @@ fn on_drive(path: &std::path::Path, letter: u8) -> bool {
 /**
  * 貼り付けを専用 STA で実行し、独自コピーの着手を owner に非同期通知します。
  * 同じ通番を所有する間だけ copied の確定済みコピー元を直接使います。
- * ドロップ元はシェルへの委譲時も確定したパスで渡します。失敗時に再実行しません。
+ * 競合時は confirm で確認します。ドロップ元はシェルへの委譲時も確定したパスで渡します。失敗時に再実行しません。
  * 移動ではシェル実行の前後とも対象を確認できたときだけ、取り消し用の情報を返します
  */
 //------------------------------------------------------------------------------
@@ -225,6 +227,7 @@ fn paste(
 	clipboard: &mut super::archive_dialog::Clipboard,
 	owner: usize,
 	copied: Option<&CopiedPaths>,
+	confirm: &transfer::Ask<'_>,
 ) -> Outcome {
 	match request {
 		Paste::Clipboard(job) => {
@@ -232,33 +235,46 @@ fn paste(
 			let [destination] = job.paths.as_slice() else {
 				return Outcome::Done(Err(io::ErrorKind::InvalidInput.into()));
 			};
-			let mut moved = None;
-			// 実際の切り貼りは従来どおりシェルへ任せ、識別できない場合は復元情報だけを省く
-			let result = if let Some(saved) = copied.filter(|c| c.matches(job.sequence)) {
-				transfer::copy_fixed(&saved.paths, destination, progress, || notify_paste(owner))
-					.map(Some)
+			let external;
+			let sources = if let Some(saved) = copied.filter(|c| c.matches(job.sequence)) {
+				&saved.paths
 			} else {
-				transfer::paste(
-					job.sequence,
-					destination,
-					progress,
-					|| notify_paste(owner),
-					|sources| moved = Undo::before_move(sources, destination),
-				)
-			};
-			match result {
-				Ok(Some(copies)) => {
-					// 同一フォルダへの複製などはシェルの成功後だけ新しい名前を照合する
-					if matches!(
-						copies,
-						transfer::Copies::Shell | transfer::Copies::ShellNames(_)
-					) && let Err(error) = execute(&job, clipboard)
-					{
-						return Outcome::Done(Err(error));
+				match transfer::paste_sources(job.sequence) {
+					Ok(Some((paths, false))) => {
+						external = paths;
+						&external
 					}
-					Outcome::Copied(copies, moved.and_then(Undo::after_move))
+					// 切り取りの完了通知と特殊形式は従来どおりシェルに任せる
+					Ok(Some((paths, true))) => {
+						let undo = Undo::before_move(&paths, destination);
+						return match execute(&job, clipboard) {
+							Ok(()) => Outcome::Copied(
+								transfer::shell_targets(&paths, destination),
+								undo.and_then(Undo::after_move),
+							),
+							Err(error) => Outcome::Done(Err(error)),
+						};
+					}
+					Ok(None) => return Outcome::Done(execute(&job, clipboard)),
+					Err(error) => return Outcome::Done(Err(error)),
 				}
-				Ok(None) => Outcome::Done(execute(&job, clipboard)),
+			};
+			match transfer::copy_fixed(
+				sources,
+				destination,
+				progress,
+				|| notify_paste(owner),
+				confirm,
+			) {
+				Ok(copies @ (transfer::Copies::Shell | transfer::Copies::ShellNames(_))) => {
+					// シェル固有の形式だけ元の貼り付け操作を使う
+					let result = execute(&job, clipboard);
+					match result {
+						Ok(()) => Outcome::Copied(copies, None),
+						Err(error) => Outcome::ShellCopyFailed(error),
+					}
+				}
+				Ok(copies) => Outcome::Copied(copies, None),
 				Err(error) => Outcome::Done(Err(error)),
 			}
 		}
@@ -277,7 +293,13 @@ fn paste(
 					undo,
 				);
 			}
-			match transfer::copy_fixed(&sources, &destination, progress, || notify_paste(owner)) {
+			match transfer::copy_fixed(
+				&sources,
+				&destination,
+				progress,
+				|| notify_paste(owner),
+				confirm,
+			) {
 				Ok(copies @ (transfer::Copies::Shell | transfer::Copies::ShellNames(_))) => {
 					match shell_menu::transfer_dropped(&sources, &destination, false) {
 						Ok(()) => Outcome::Copied(copies, None),
@@ -377,6 +399,7 @@ fn dispatch(
 	owner: usize,
 	copied: &mut Option<CopiedPaths>,
 	ask: &deletion::Ask<'_>,
+	confirm: &transfer::Ask<'_>,
 ) -> Outcome {
 	let target = match &task {
 		Task::OpenDocument(_)
@@ -414,19 +437,27 @@ fn dispatch(
 		Task::Compact(job, labels, dark) => {
 			let previous = super::theme::dark();
 			super::theme::set(dark);
-			// PC はパスを持たず、ドライブではボタンまたはツリーのルートを使う
-			let action = if job.id == COMPUTER_MENU {
-				Action::ComputerCompact(labels)
-			} else {
-				Action::DriveCompact(labels)
+			let result = match job.id {
+				PROPERTIES => shell_menu::drive_properties_menu(&job.paths, labels, job.point),
+				COMPUTER_MENU => {
+					shell_menu::invoke(&job.paths, Action::ComputerCompact(labels), job.point)
+				}
+				DRIVE_MENU => {
+					shell_menu::invoke(&job.paths, Action::DriveCompact(labels), job.point)
+				}
+				_ => Err(io::ErrorKind::InvalidInput.into()),
 			};
-			let result = shell_menu::invoke(&job.paths, action, job.point);
 			super::theme::set(previous);
 			Outcome::Done(result)
 		}
-		Task::Paste(request, progress) => {
-			paste(request, &progress, clipboard, owner, copied.as_ref())
-		}
+		Task::Paste(request, progress) => paste(
+			request,
+			&progress,
+			clipboard,
+			owner,
+			copied.as_ref(),
+			confirm,
+		),
 		Task::Approved(plan, _) => match plan.run_with(ask) {
 			Ok(paths) => Outcome::Deleted(paths),
 			Err(e) => Outcome::Done(Err(e)),
@@ -625,6 +656,17 @@ fn worker(
 							}
 							recv.recv().unwrap_or(deletion::Answer::Cancel)
 						},
+						&|path, count, same| {
+							let (send, recv) = mpsc::sync_channel(1);
+							if results
+								.send(Outcome::Overwrite(path.to_owned(), count, same, send))
+								.is_err()
+							{
+								return transfer::Decision::Cancel;
+							}
+							notify_paste(owner);
+							recv.recv().unwrap_or(transfer::Decision::Cancel)
+						},
 					))
 					.is_err()
 				{
@@ -679,7 +721,7 @@ pub(super) struct Jobs {
 	pub(super) gallery: Option<super::viewer::gallery::Origin>,
 	/// 現在の貼り付けだけが更新できる進捗情報と UI スレッド専用の画面です
 	progress: Option<copy_dialog::Display>,
-	/// 書庫の処理中だけ保持し、入力待ちと結果回収時に UI スレッドで破棄します
+	/// 書庫操作と完全削除で保持し、結果回収時に UI スレッドで破棄します
 	archive_progress: Option<archive_progress::Display>,
 	/// 現在の貼り付け中に終了を取り消した時刻。次の操作には引き継ぎません
 	exit_notice: Option<Instant>,
@@ -770,6 +812,39 @@ impl Jobs {
 			return status::notice(ui, labels.open_failed);
 		}
 		Ok(())
+	}
+
+	//------------------------------------------------------------------------------
+	/** UI で受けた request のうち転送中のドライブだけを drive_jobs に渡します。競合時も既存ジョブと進捗を維持します */
+	//------------------------------------------------------------------------------
+	pub(super) fn submit_menu(
+		&mut self,
+		ui: &mut Screen,
+		drive_jobs: &mut Jobs,
+		mut request: Request,
+	) -> io::Result<()> {
+		if request.id != DRIVE_MENU || !self.transferring() {
+			return self.submit(ui, request);
+		}
+		let labels = ui.layout.language.labels();
+		// 直前に閉じたメニューの完了をタイマーより先に回収する
+		drive_jobs.poll(ui)?;
+		if drive_jobs.busy() {
+			return status::notice(ui, labels.context_busy);
+		}
+		// 受理後に転送が完了した場合も取り外しや標準操作には切り替えない
+		request.id = PROPERTIES;
+		if drive_jobs.enqueue_task(
+			PROPERTIES,
+			None,
+			None,
+			Task::Compact(request, labels, super::theme::dark()),
+			None,
+		) {
+			Ok(())
+		} else {
+			status::notice(ui, labels.context_error)
+		}
 	}
 
 	//------------------------------------------------------------------------------
@@ -1061,11 +1136,24 @@ impl Jobs {
 		};
 		let outcome = rx.try_recv();
 		// 再入力や一覧の照合に移る前に閉じ、ワーカーの切断時にも画面を残さない
-		if !matches!(outcome, Err(TryRecvError::Empty)) {
+		if !matches!(outcome, Err(TryRecvError::Empty) | Ok(Outcome::Blocked(..))) {
 			self.archive_progress = None;
 		}
 		let (result, shell_copy_failed) = match outcome {
+			Ok(Outcome::Overwrite(path, count, same, reply)) => {
+				if self.tx.is_some()
+					&& let Some(display) = &mut self.progress
+					&& display.shared.check().is_ok()
+				{
+					let answer = display.confirm(ui, &path, count, same)?;
+					let _ = reply.try_send(answer);
+				}
+				return Ok(());
+			}
 			Ok(Outcome::Blocked(path, issue, reply)) => {
+				if let Some(progress) = &self.archive_progress {
+					progress.visible(false);
+				}
 				if self.tx.is_some() {
 					let owner = match &self.gallery {
 						Some(origin) => origin.owner(ui),
@@ -1073,6 +1161,9 @@ impl Jobs {
 					};
 					if let Some(owner) = owner {
 						let answer = deletion::prompt(ui, owner, &path, issue)?;
+						if let Some(progress) = &self.archive_progress {
+							progress.visible(true);
+						}
 						let _ = reply.try_send(answer);
 					}
 				}
@@ -1244,6 +1335,8 @@ impl Jobs {
 				} else {
 					RECYCLE
 				};
+				let progress = (id != RECYCLE)
+					.then(|| archive_progress::Display::deletion(plan.completed.clone()));
 				// 確認した計画を送れないときは実行中にしない
 				if tx.try_send(Task::Approved(plan, search.clone())).is_err() {
 					// 検索画面からの要求には発生元にもエラーを伝える
@@ -1252,12 +1345,13 @@ impl Jobs {
 					}
 					return status::notice(ui, ui.layout.language.labels().context_error);
 				}
+				self.archive_progress = progress;
 				self.search = search;
 				self.active = Some(id);
 				return status::notice(ui, ui.layout.language.labels().context_busy);
 			}
 			Err(TryRecvError::Empty) => {
-				// 完了済みの短い処理では画面を点滅させず、未完了の書庫だけ進捗を示す
+				// 完了済みの短い処理では画面を点滅させず、未完了の書庫操作と完全削除だけ進捗を示す
 				if let Some(progress) = &mut self.archive_progress
 					&& let Some(text) = progress.refresh(ui)
 				{
@@ -1312,9 +1406,20 @@ impl Jobs {
 				Ok(()) => status::notice(ui, labels.parts_done),
 			};
 		}
-		if let Some(snapshot) = self.progress.take().and_then(|p| p.shared.snapshot()) {
+		if let Some(progress) = self.progress.take()
+			&& let Some(snapshot) = progress.shared.snapshot()
+		{
+			let failures = progress.shared.failures();
+			drop(progress);
 			super::reconcile(ui, self.folder.as_deref(), None)?;
-			return status::notice(ui, &snapshot.message(labels, Some(&result)));
+			let message = snapshot.message(labels, Some(&result));
+			status::notice(ui, &message)?;
+			if let Err(error) = &result
+				&& (error.kind() != io::ErrorKind::Interrupted || !failures.is_empty())
+			{
+				copy_dialog::failure(ui, &message, &failures)?;
+			}
+			return Ok(());
 		}
 		// 失敗時でも既にコピーされた項目は表示する
 		if shell_copy_failed {
