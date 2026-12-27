@@ -2,7 +2,7 @@
 /*!
  * - ファイル: activate.rs
  * - 概要: ファイルの種類から開く方法を決定します
- * - バージョン: 01.10.00
+ * - バージョン: 01.11.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -153,7 +153,7 @@ pub(super) fn resolve(path: &Path) -> io::Result<Handler> {
 //------------------------------------------------------------------------------
 /**
  * 一覧で実際に操作した一件を開きます。空欄、複数選択、キーの自動反復は無視します。
- * 貼り付け中の関連付け起動は opening に渡し、書庫の操作は jobs の完了後に受け付けます。
+ * 変更処理中の関連付け起動は opening に渡し、書庫の閲覧も許可します。
  * UI スレッドで選択確定後に呼び出し、起動要求に失敗しても一覧を変更しません
  */
 //------------------------------------------------------------------------------
@@ -195,9 +195,9 @@ pub(super) fn file(
 		}
 	}
 	let labels = ui.layout.language.labels();
-	let transferring = jobs.transferring();
-	// 転送以外の変更中は対象を開かない
-	if (jobs.busy() && !transferring) || rename::busy(ui) {
+	let browsing = jobs.allows_browsing();
+	// 閲覧を許可しない処理中と改名中は対象を開かない
+	if (jobs.busy() && !browsing) || rename::busy(ui) {
 		return status::notice(ui, labels.context_busy);
 	}
 	let path = pane.tabs[pane.current].path.join(&entry.name);
@@ -207,14 +207,13 @@ pub(super) fn file(
 	}
 	let kind = handler(&path);
 	if needs_probe(&path, kind) {
-		return (if transferring { opening } else { jobs }).open_document(ui, path);
+		return (if browsing { opening } else { jobs }).open_document(ui, path);
 	}
 	match kind {
 		Handler::Html => match super::html_editor::open(ui, path) {
 			Ok(()) => Ok(()),
 			Err(_) => status::notice(ui, labels.html_failed),
 		},
-		Handler::Archive if transferring => status::notice(ui, labels.context_busy),
 		Handler::Archive => archive_dialog::open(ui, &path),
 		Handler::Pdf => match pdf_viewer::open(ui, path) {
 			Ok(()) => Ok(()),

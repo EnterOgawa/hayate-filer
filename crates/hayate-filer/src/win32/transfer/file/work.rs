@@ -2,7 +2,7 @@
 /*!
  * - ファイル: work.rs
  * - 概要: 転送時に所有した作業ファイルの回収と、同期の読み戻し用ハンドルの照合を行います
- * - バージョン: 01.02.00
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -75,7 +75,7 @@ pub(super) fn cleanup_error(output: OwnedHandle, path: &Path, cause: io::Error) 
 }
 
 //------------------------------------------------------------------------------
-/** path の操作と回収の失敗を併記し、引数エラーに続く通信断も呼び出し側に伝えます */
+/** path の操作と回収の失敗を併記し、通信断では照合用の作業名も返します */
 //------------------------------------------------------------------------------
 pub(super) fn combined_error(path: &Path, cause: io::Error, cleanup: io::Error) -> io::Error {
 	let detail = format!(
@@ -87,7 +87,10 @@ pub(super) fn combined_error(path: &Path, cause: io::Error, cleanup: io::Error) 
 			== Some(windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER as i32)
 			&& super::transient(&cleanup))
 	{
-		io::Error::new(cleanup.kind(), super::UncertainCommit(detail))
+		io::Error::new(
+			cleanup.kind(),
+			super::UncertainCommit(detail, Some(path.to_owned())),
+		)
 	} else {
 		io::Error::new(cleanup.kind(), detail)
 	}

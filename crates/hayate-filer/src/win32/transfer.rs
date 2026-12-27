@@ -2,7 +2,7 @@
 /*!
  * - ファイル: transfer.rs
  * - 概要: 通常ファイルのコピーを並列実行し、進捗と中止を管理
- * - バージョン: 01.18.00
+ * - バージョン: 01.21.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -21,6 +21,8 @@
 
 mod clipboard;
 mod file;
+mod offload;
+pub(super) use offload::Offload;
 mod shell_copy;
 pub(super) use file::{network, stage_sync, work_name};
 pub(super) use shell_copy::shell_transfer;
@@ -210,7 +212,7 @@ impl Progress {
 	}
 
 	//------------------------------------------------------------------------------
-	/** STA でシェルへの委譲を確定します。UI の停止要求が先なら中止を返して引き渡しません */
+	/** 転送ワーカーでシェルへの委譲を確定します。UI の停止要求が先なら中止を返して引き渡しません */
 	//------------------------------------------------------------------------------
 	fn delegate(&self) -> io::Result<()> {
 		self.route
@@ -361,7 +363,7 @@ pub(super) enum Decision {
 	Cancel,
 }
 
-/// 確認対象の宛先と残りの競合数、再開時に除外できる件数を専用 STA から UI に渡します
+/// 確認対象の宛先と残りの競合数、再開時に除外できる件数を転送ワーカーから UI に渡します
 pub(super) type Ask<'a> = dyn Fn(&Path, usize, usize) -> Decision + 'a;
 
 /// 列挙中に出力を作らず、元のツリーを確定した後に書き込みます
@@ -448,7 +450,7 @@ impl Plan {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 専用 STA で書き込み前に全競合を確認し、除外したファイルを見積もりと出力名から外します */
+	/** 転送ワーカーで書き込み前に全競合を確認し、除外したファイルを見積もりと出力名から外します */
 	//------------------------------------------------------------------------------
 	fn confirm(&mut self, progress: &Progress, ask: &Ask<'_>) -> io::Result<()> {
 		let mut all = None;
@@ -868,7 +870,7 @@ fn prepare(
 }
 
 //------------------------------------------------------------------------------
-/** 一覧順に次のファイルを取得します。新規確定の通信断は記録して親の復旧後に次へ進み、上書き確定の通信断では停止します */
+/** 一覧順に次のファイルを取得します。共有への新規確定の通信断は復旧後に照合し、不一致を記録して次へ進み、上書き確定の通信断では停止します */
 //------------------------------------------------------------------------------
 fn consume(plan: &Plan, next: &AtomicUsize, progress: &Progress) -> io::Result<()> {
 	// 次の番号を一件ずつ確保し、担当するファイルがなくなるまで転送する
@@ -919,24 +921,32 @@ fn consume(plan: &Plan, next: &AtomicUsize, progress: &Progress) -> io::Result<(
 			if error.kind() == io::ErrorKind::Interrupted {
 				return Err(error);
 			}
+			// 共有の再照会中は他のワーカーの失敗記録を妨げない。上書きには適用しない
+			let recovery =
+				(plan.remote && !plan.approved.contains_key(&index) && file::uncertain(&error))
+					.then(|| file::reconnect(&dest, progress));
+			if matches!(recovery, Some(Ok(()))) && file::confirmed(&error, &source, &dest) {
+				progress.check()?;
+				if matches!(item, PlannedFile::Direct(_)) {
+					progress.publish(&dest);
+				}
+				progress.done.fetch_add(1, Relaxed);
+				continue;
+			}
 			let mut failures = progress.failures.lock().unwrap_or_else(|e| e.into_inner());
 			failures.push(format!(
 				"{} → {}\r\n{error}",
 				source.display(),
 				dest.display()
 			));
-			// 応答が失われても改名済みの場合がある。該当名には再操作せず失敗一覧に残す
-			if failures.len() < 100
-				&& plan.remote
-				&& !plan.approved.contains_key(&index)
-				&& file::uncertain(&error)
-			{
-				drop(failures);
-				if let Err(probe) = file::reconnect(&dest, progress) {
+			if let Some(probe) = recovery {
+				if let Err(probe) = probe {
 					progress.stop.store(true, Relaxed);
 					return Err(probe);
 				}
-				continue;
+				if failures.len() < 100 {
+					continue;
+				}
 			}
 			// 個別のアクセス拒否・共有違反・入力消失は記録して続行する。合計100件で打ち切る
 			use windows_sys::Win32::Foundation::{
@@ -970,7 +980,7 @@ fn consume(plan: &Plan, next: &AtomicUsize, progress: &Progress) -> io::Result<(
 }
 
 //------------------------------------------------------------------------------
-/** STA 上で新規フォルダを順次作り、最大8件の転送を並行処理します。戻る時点で全ワーカーが終了しています */
+/** 転送ワーカーで新規フォルダを順次作り、最大8件の転送を並行処理します。戻る時点で全ワーカーが終了しています */
 //------------------------------------------------------------------------------
 fn run(plan: Plan, progress: &Progress) -> io::Result<()> {
 	// 計画した親から順に空フォルダを含めて作成し、各作成前に停止を調べる

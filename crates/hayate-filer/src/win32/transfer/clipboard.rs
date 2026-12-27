@@ -2,7 +2,7 @@
 /*!
  * - ファイル: clipboard.rs
  * - 概要: 貼り付け開始時のクリップボードから、明示的なコピーの元パスを取得します
- * - バージョン: 01.02.01
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -16,6 +16,8 @@
  *
  * 会社名: EnterSystem
  *
+ *
+ * 備考: OLE 初期化済みの専用 STA 内で使用します。ファイルやクリップボードに書き込みません。
  */
 //------------------------------------------------------------------------------
 
@@ -142,12 +144,41 @@ fn check_sequence(expected: u32) -> io::Result<()> {
 }
 
 //------------------------------------------------------------------------------
+/** 所有元 pid が同じデスクトップに本体画面を持つか調べます。照会できない場合は外部扱いにします */
+//------------------------------------------------------------------------------
+fn filer_owner(pid: u32) -> bool {
+	use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+	if pid == std::process::id() {
+		return true;
+	}
+	let mut after = null_mut();
+	// SAFETY: クラス名は静的な終端付き文字列。列挙する画面は借用し、所有元の番号だけを取得する
+	unsafe {
+		loop {
+			after = wm::FindWindowExW(
+				null_mut(),
+				after,
+				windows_sys::core::w!("HayateFiler.Main"),
+				std::ptr::null(),
+			);
+			if after.is_null() {
+				return false;
+			}
+			let mut candidate = 0;
+			if wm::GetWindowThreadProcessId(after, &mut candidate) != 0 && candidate == pid {
+				return true;
+			}
+		}
+	}
+}
+
+//------------------------------------------------------------------------------
 /**
  * OLE データから、コピーと移動が明示されたファイル一覧だけを取得します
  *
  * # Returns
  *
- * 自プロセスの実パス付きコピーは仮想形式が併記されても受け付けます。
+ * 本体間の実パス付きコピーは仮想形式が併記されても受け付けます。
  * 外部の仮想形式、シェル固有の指定付き項目、形式不明の項目は `None` を返します
  *
  * # Errors
@@ -163,7 +194,7 @@ fn read_sources() -> io::Result<Option<(Vec<PathBuf>, bool)>> {
 	if !file_list {
 		return Ok(None);
 	}
-	// 自プロセスによる実ファイルのシェルコピーにも FileContents 等が併記される
+	// 別の本体からの実ファイルのシェルコピーにも FileContents 等が併記される
 	// 外部提供の仮想ファイルには手を付けず、名前変更と制限付き形式は所有者にかかわらず委譲する
 	let mut owner_pid = 0;
 	// SAFETY: 所有ウィンドウは借用し、同時に破棄された場合は所有者不明として扱う
@@ -174,7 +205,7 @@ fn read_sources() -> io::Result<Option<(Vec<PathBuf>, bool)>> {
 				owner,
 				&mut owner_pid,
 			) != 0
-			&& owner_pid == std::process::id()
+			&& filer_owner(owner_pid)
 	};
 	let virtual_formats = [
 		CFSTR_FILEDESCRIPTORW,

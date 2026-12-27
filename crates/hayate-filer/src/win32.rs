@@ -2,7 +2,7 @@
 /*!
  * - ファイル: win32.rs
  * - 概要: 共有ツリーと各ペインの表示要求を UI スレッドで調停します
- * - バージョン: 01.83.00
+ * - バージョン: 01.84.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -538,7 +538,7 @@ pub(super) fn run(
 	let mut jobs = file_job::Jobs::new(ui.frame.handle);
 	// 転送処理の完了を待たずにファイルや端末を開く。専用 STA は必要になった時点で生成する
 	let mut opening = file_job::Jobs::new(ui.frame.handle);
-	// ドライブの照会中も関連付け起動を受け付ける。転送中の右クリック時にだけ STA を起動する
+	// 削除や転送中のプロパティ照会は関連付け起動とは別の STA に渡す
 	let mut drive_jobs = file_job::Jobs::new(ui.frame.handle);
 	let mut hex_editor = None;
 	let mut notes = None;
@@ -804,6 +804,7 @@ pub(super) fn run(
 				context::dispatch(
 					&mut ui,
 					&mut jobs,
+					&mut drive_jobs,
 					msg.wParam as HWND,
 					context::Invocation::Menu {
 						position: msg.lParam,
@@ -1037,6 +1038,7 @@ pub(super) fn run(
 							context::dispatch(
 								&mut ui,
 								&mut jobs,
+								&mut drive_jobs,
 								msg.hwnd,
 								context::Invocation::Shortcut { command: id, key },
 							)?;

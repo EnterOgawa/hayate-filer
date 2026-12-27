@@ -2,7 +2,7 @@
 /*!
  * - ファイル: file.rs
  * - 概要: 通常ファイルを進捗通知付きでコピーし、同じフォルダで上書きせずに確定します
- * - バージョン: 01.09.00
+ * - バージョン: 01.10.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -211,7 +211,12 @@ fn copy_with(
 
 /// 新規ファイルの改名または後始末で応答を失った際の診断
 #[derive(Debug)]
-struct UncertainCommit(String);
+struct UncertainCommit(
+	/// 元の操作と回収の診断
+	String,
+	/// 回収も失敗した作業名。削除を予約できた場合は照合で成功扱いにしない
+	Option<PathBuf>,
+);
 
 impl std::fmt::Display for UncertainCommit {
 	//------------------------------------------------------------------------------
@@ -252,6 +257,32 @@ fn transient(error: &io::Error) -> bool {
 //------------------------------------------------------------------------------
 pub(super) fn uncertain(error: &io::Error) -> bool {
 	error.get_ref().is_some_and(|e| e.is::<UncertainCommit>())
+}
+
+//------------------------------------------------------------------------------
+/**
+ * 新規改名と回収の応答を失った error について、親の復旧後にワーカー上で読み取り専用の照合をします。
+ * 作業名の消失と source・dest の通常ファイルのサイズ・更新日時の完全一致を確認できた場合だけ真を返します
+ */
+//------------------------------------------------------------------------------
+pub(super) fn confirmed(error: &io::Error, source: &Path, dest: &Path) -> bool {
+	let Some(UncertainCommit(_, Some(work))) = error.get_ref().and_then(|e| e.downcast_ref())
+	else {
+		return false;
+	};
+	if !matches!(work.symlink_metadata(), Err(e) if e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND as i32))
+	{
+		return false;
+	}
+	let (Ok(input), Ok(output)) = (source.symlink_metadata(), dest.symlink_metadata()) else {
+		return false;
+	};
+	input.is_file()
+		&& output.is_file()
+		&& super::ordinary(&input)
+		&& super::ordinary(&output)
+		&& input.file_size() == output.file_size()
+		&& input.last_write_time() == output.last_write_time()
 }
 
 //------------------------------------------------------------------------------
@@ -637,10 +668,10 @@ fn commit(staged: Staged, stop: &AtomicBool) -> io::Result<()> {
 	};
 	let lost = transient(&error);
 	let failure = work::cleanup_error(staged.output, &staged.path, error);
-	if lost {
+	if lost && !uncertain(&failure) {
 		return Err(io::Error::new(
 			failure.kind(),
-			UncertainCommit(failure.to_string()),
+			UncertainCommit(failure.to_string(), None),
 		));
 	}
 	Err(failure)

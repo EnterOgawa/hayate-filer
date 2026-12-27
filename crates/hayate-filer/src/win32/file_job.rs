@@ -2,7 +2,7 @@
 /*!
  * - ファイル: file_job.rs
  * - 概要: 一覧で確定したファイル操作を専用スレッドで直列に実行します
- * - バージョン: 01.41.00
+ * - バージョン: 01.44.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -214,8 +214,67 @@ fn on_drive(path: &std::path::Path, letter: u8) -> bool {
 }
 
 //------------------------------------------------------------------------------
+/** ファイル操作用 STA で自スレッドの保留通知だけを配送し、別の変更依頼は受理しません */
+//------------------------------------------------------------------------------
+fn pump_shell_messages() {
+	let mut message = wm::MSG::default();
+	// SAFETY: 現在の STA のキューから取得したメッセージを同じスレッドで同期配送する
+	unsafe {
+		while wm::PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, wm::PM_REMOVE) != 0 {
+			wm::TranslateMessage(&message);
+			wm::DispatchMessageW(&message);
+		}
+	}
+}
+
+//------------------------------------------------------------------------------
 /**
- * 貼り付けを専用 STA で実行し、独自コピーの着手を owner に非同期通知します。
+ * 専用 STA がコピーの完了を待つ間もシェルやクリップボードの要求を配送します。
+ * run には固定したパスと同期可能な状態のみを渡し、OLE オブジェクトは渡しません。
+ * 起動失敗では書き込まず、実行中の異常終了では再試行せずエラーを返します
+ */
+//------------------------------------------------------------------------------
+fn responsive_copy(
+	run: impl FnOnce() -> io::Result<transfer::Copies> + Send,
+) -> io::Result<transfer::Copies> {
+	std::thread::scope(|scope| {
+		// SAFETY: 無名の自動リセットイベントを新規作成し、成功時だけ所有権を引き取る
+		let done = unsafe {
+			let handle = Threading::CreateEventW(null(), 0, 0, null());
+			if handle.is_null() {
+				return Err(io::Error::last_os_error());
+			}
+			OwnedHandle::from_raw_handle(handle)
+		};
+		let signal = done.try_clone()?;
+		let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
+			let result = run();
+			// SAFETY: 同じイベントの複製を通知完了まで保持する
+			unsafe {
+				Threading::SetEvent(signal.as_raw_handle());
+			}
+			result
+		})?;
+		while !worker.is_finished() {
+			// SAFETY: イベントは待機中有効。通知に失敗しても定期的にスレッドの終了を確認する
+			let result = unsafe {
+				wm::MsgWaitForMultipleObjects(1, &done.as_raw_handle(), 0, 500, wm::QS_ALLINPUT)
+			};
+			match result {
+				1 => pump_shell_messages(),
+				windows_sys::Win32::Foundation::WAIT_TIMEOUT => continue,
+				_ => break,
+			}
+		}
+		worker
+			.join()
+			.map_err(|_| io::Error::other("Copy worker stopped"))?
+	})
+}
+
+//------------------------------------------------------------------------------
+/**
+ * 専用 STA で貼り付け元を確定し、別スレッドで行う独自コピーの着手を owner に非同期通知します。
  * 同じ通番を所有する間だけ copied の確定済みコピー元を直接使います。
  * 競合時は confirm で確認します。ドロップ元はシェルへの委譲時も確定したパスで渡します。失敗時に再実行しません。
  * 移動ではシェル実行の前後とも対象を確認できたときだけ、取り消し用の情報を返します
@@ -227,7 +286,7 @@ fn paste(
 	clipboard: &mut super::archive_dialog::Clipboard,
 	owner: usize,
 	copied: Option<&CopiedPaths>,
-	confirm: &transfer::Ask<'_>,
+	confirm: &(impl Fn(&std::path::Path, usize, usize) -> transfer::Decision + Sync),
 ) -> Outcome {
 	match request {
 		Paste::Clipboard(job) => {
@@ -259,13 +318,15 @@ fn paste(
 					Err(error) => return Outcome::Done(Err(error)),
 				}
 			};
-			match transfer::copy_fixed(
-				sources,
-				destination,
-				progress,
-				|| notify_paste(owner),
-				confirm,
-			) {
+			match responsive_copy(|| {
+				transfer::copy_fixed(
+					sources,
+					destination,
+					progress,
+					|| notify_paste(owner),
+					confirm,
+				)
+			}) {
 				Ok(copies @ (transfer::Copies::Shell | transfer::Copies::ShellNames(_))) => {
 					// シェル固有の形式だけ元の貼り付け操作を使う
 					let result = execute(&job, clipboard);
@@ -293,13 +354,15 @@ fn paste(
 					undo,
 				);
 			}
-			match transfer::copy_fixed(
-				&sources,
-				&destination,
-				progress,
-				|| notify_paste(owner),
-				confirm,
-			) {
+			match responsive_copy(|| {
+				transfer::copy_fixed(
+					&sources,
+					&destination,
+					progress,
+					|| notify_paste(owner),
+					confirm,
+				)
+			}) {
 				Ok(copies @ (transfer::Copies::Shell | transfer::Copies::ShellNames(_))) => {
 					match shell_menu::transfer_dropped(&sources, &destination, false) {
 						Ok(()) => Outcome::Copied(copies, None),
@@ -399,7 +462,7 @@ fn dispatch(
 	owner: usize,
 	copied: &mut Option<CopiedPaths>,
 	ask: &deletion::Ask<'_>,
-	confirm: &transfer::Ask<'_>,
+	confirm: &(impl Fn(&std::path::Path, usize, usize) -> transfer::Decision + Sync),
 ) -> Outcome {
 	let target = match &task {
 		Task::OpenDocument(_)
@@ -627,7 +690,6 @@ fn worker(
 	if unsafe { Ole::OleInitialize(null()) } < 0 {
 		return;
 	}
-	let mut message = wm::MSG::default();
 	let mut clipboard = super::archive_dialog::Clipboard::default();
 	let mut copied: Option<CopiedPaths> = None;
 	// 要求の切断または終了通知まで専用スレッドで処理する
@@ -680,13 +742,9 @@ fn worker(
 			Err(TryRecvError::Disconnected) => break,
 			Err(TryRecvError::Empty) => clipboard.collect(),
 		}
-		// SAFETY: 自スレッドのキューだけを配送する。共有する自動リセットイベントは待機終了後まで有効
+		pump_shell_messages();
+		// SAFETY: 共有する自動リセットイベントは待機終了後まで有効
 		unsafe {
-			// 保留中の STA 通知を待機前にすべて配送する
-			while wm::PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, wm::PM_REMOVE) != 0 {
-				wm::TranslateMessage(&message);
-				wm::DispatchMessageW(&message);
-			}
 			wm::MsgWaitForMultipleObjects(1, &wake.as_raw_handle(), 0, 50, wm::QS_ALLINPUT);
 		}
 	}
@@ -701,6 +759,8 @@ fn worker(
 /// 同時に一件だけ受理し、列挙の世代とは独立に完了を回収します
 #[derive(Default)]
 pub(super) struct Jobs {
+	/// 退避中の確認と進捗を保持し、主画面では閲覧を許可します
+	offload: Option<transfer::Offload>,
 	/// 所有元の UI へポインタを含まない完了通知を送るための宛先です
 	owner: usize,
 	/// ワーカーと寿命を共有する自動リセットイベントです
@@ -728,6 +788,18 @@ pub(super) struct Jobs {
 }
 
 impl Jobs {
+	//------------------------------------------------------------------------------
+	/** 一覧の source を固定して退避画面を開きます。実行中の変更と競合する場合は既存の画面を保ちます */
+	//------------------------------------------------------------------------------
+	pub(super) fn offload(&mut self, ui: &mut Screen, source: &std::path::Path) -> io::Result<()> {
+		if !self.busy()
+			&& let Some(window) = transfer::Offload::new(ui, source)?
+		{
+			self.offload = Some(window);
+		}
+		Ok(())
+	}
+
 	//------------------------------------------------------------------------------
 	/** UI で通常コピー中の作成済み項目を受け取り、未確定の操作では一覧の反映を延期します */
 	//------------------------------------------------------------------------------
@@ -765,9 +837,12 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI スレッドで msg をコピーまたは書庫の進捗画面が処理したときだけ真を返します */
+	/** UI スレッドで msg を退避、コピーまたは書庫の進捗画面が処理したときだけ真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn input(&mut self, msg: &wm::MSG) -> bool {
+		if transfer::Offload::input(&mut self.offload, msg) {
+			return true;
+		}
 		self.progress
 			.as_ref()
 			.is_some_and(|progress| progress.input(msg))
@@ -778,10 +853,30 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** 貼り付けまたは分割・結合の受理から結果回収まで、Windows への委譲中も含めて真を返します */
+	/** 退避、貼り付けまたは分割・結合の受理から結果回収まで、Windows への委譲中も含めて真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn transferring(&self) -> bool {
 		matches!(self.active, Some(PASTE | PARTS))
+			|| self.offload.as_ref().is_some_and(transfer::Offload::busy)
+	}
+
+	//------------------------------------------------------------------------------
+	/** 転送・削除・書庫処理・PDF 加工中に変更ジョブを占有せず閲覧できる場合に真を返します */
+	//------------------------------------------------------------------------------
+	pub(super) fn allows_browsing(&self) -> bool {
+		self.transferring()
+			|| matches!(
+				self.active,
+				Some(
+					RECYCLE
+						| DELETE_KEY
+						| PERMANENT
+						| NETWORK_DELETE
+						| EXTRACT
+						| PDF_PAGES
+						| COMPRESS..
+				)
+			)
 	}
 
 	//------------------------------------------------------------------------------
@@ -797,7 +892,7 @@ impl Jobs {
 	/** 操作結果をまだ回収していない間は、競合する改名を抑止します */
 	//------------------------------------------------------------------------------
 	pub(super) fn busy(&self) -> bool {
-		self.active.is_some()
+		self.active.is_some() || self.offload.as_ref().is_some_and(transfer::Offload::busy)
 	}
 
 	//------------------------------------------------------------------------------
@@ -815,7 +910,14 @@ impl Jobs {
 	}
 
 	//------------------------------------------------------------------------------
-	/** UI で受けた request のうち転送中のドライブだけを drive_jobs に渡します。競合時も既存ジョブと進捗を維持します */
+	/** 変更処理中に閲覧用 STA で受け付ける操作だけを判定します */
+	//------------------------------------------------------------------------------
+	fn separate_properties(&self, id: usize) -> bool {
+		matches!(id, PROPERTIES | DRIVE_MENU) && self.allows_browsing()
+	}
+
+	//------------------------------------------------------------------------------
+	/** UI で受けた request のうち変更処理中の照会だけを drive_jobs に渡します。競合時も既存ジョブと進捗を維持します */
 	//------------------------------------------------------------------------------
 	pub(super) fn submit_menu(
 		&mut self,
@@ -823,7 +925,7 @@ impl Jobs {
 		drive_jobs: &mut Jobs,
 		mut request: Request,
 	) -> io::Result<()> {
-		if request.id != DRIVE_MENU || !self.transferring() {
+		if !self.separate_properties(request.id) {
 			return self.submit(ui, request);
 		}
 		let labels = ui.layout.language.labels();
@@ -832,7 +934,15 @@ impl Jobs {
 		if drive_jobs.busy() {
 			return status::notice(ui, labels.context_busy);
 		}
-		// 受理後に転送が完了した場合も取り外しや標準操作には切り替えない
+		// 一覧とツリーで選択済みのプロパティは直接開く
+		if request.id == PROPERTIES {
+			return if drive_jobs.start(request) {
+				Ok(())
+			} else {
+				status::notice(ui, labels.context_error)
+			};
+		}
+		// 受理後に削除や転送が完了しても取り外しや標準操作には切り替えない
 		request.id = PROPERTIES;
 		if drive_jobs.enqueue_task(
 			PROPERTIES,
@@ -1119,6 +1229,9 @@ impl Jobs {
 	/** UI で進捗を更新し、確定した変更だけを操作履歴に記録します。コピー・圧縮完了時は開始時の宛先で末尾表示を予約します */
 	//------------------------------------------------------------------------------
 	pub(super) fn poll(&mut self, ui: &mut Screen) -> io::Result<()> {
+		if let Some(job) = &mut self.offload {
+			job.poll(ui)?;
+		}
 		// 主画面の貼り付け直前にも回収する。閲覧画面が既に閉じていれば通常の完了通知に戻す
 		if self.active == Some(COPY)
 			&& let Some(dialog) = ui.archive.as_mut()

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: context.rs
  * - 概要: ファイル一覧の右クリックとキー操作を同じ選択対象に適用します
- * - バージョン: 01.31.00
+ * - バージョン: 01.34.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -45,6 +45,8 @@ const QUEUE_COMPARE: usize = 501;
 const CLEAR_COMPARE: usize = 502;
 /// ファイル一覧から SHA-256 を計算します
 const HASH: usize = 70;
+/// ローカルのフォルダを別の場所に退避する操作です
+const OFFLOAD: usize = 508;
 const GALLERY: usize = 77;
 const COPY_PATH: usize = 74;
 /// ファイル名の先頭にローカル日付を付けるメニュー番号です
@@ -361,6 +363,7 @@ fn choose(
 			// フォルダを貼り付け先として指定できるようにする
 			if pane.entries[indices[0]].is_dir {
 				add(PASTE, t.context_paste)?;
+				add(OFFLOAD, "フォルダを退避してリンクに置換…")?;
 			}
 			add(RENAME, t.rename)?;
 			// 日付の付加を通常ファイルに限定する
@@ -508,6 +511,7 @@ pub(super) enum Invocation {
  *
  * - `ui`: 一覧、選択、表示言語を所有する画面
  * - `jobs`: 実行中のファイル操作と新規依頼を管理する状態
+ * - `drive_jobs`: 変更処理中のプロパティを担当する状態
  * - `list`: 通知を受けた一覧のハンドル。呼出し中だけ借用します
  * - `invocation`: 操作を開始したメニューまたは照合済みのショートカット
  *
@@ -531,6 +535,7 @@ pub(super) enum Invocation {
 pub(super) fn dispatch(
 	ui: &mut Screen,
 	jobs: &mut Jobs,
+	drive_jobs: &mut Jobs,
 	list: HWND,
 	invocation: Invocation,
 ) -> io::Result<()> {
@@ -643,7 +648,9 @@ pub(super) fn dispatch(
 		_ => {}
 	}
 	// 実行中のファイル変更や名前変更と競合する依頼を受け付けない
-	if super::rename::busy(ui) || jobs.busy() {
+	if super::rename::busy(ui)
+		|| (jobs.busy() && !(jobs.allows_browsing() && matches!(id, file_job::PROPERTIES | HASH)))
+	{
 		return status::notice(ui, t.context_busy);
 	}
 	let folder = &pane.tabs[pane.current].path;
@@ -670,6 +677,11 @@ pub(super) fn dispatch(
 			.collect()
 	};
 	// ダイアログで確定した並びと範囲をそのまま作業スレッドに渡す
+	if id == OFFLOAD
+		&& let [source] = paths.as_slice()
+	{
+		return jobs.offload(ui, source);
+	}
 	if id == file_job::PARTS {
 		return match super::pdf_pages_dialog::choose_parts(ui, paths, source_size) {
 			Ok(Some(request)) => status::notice(
@@ -741,8 +753,9 @@ pub(super) fn dispatch(
 	};
 	// SAFETY: クリップボード本体を開かず、変更通番だけを取得する
 	let sequence = unsafe { DataExchange::GetClipboardSequenceNumber() };
-	jobs.submit(
+	jobs.submit_menu(
 		ui,
+		drive_jobs,
 		Request {
 			zip: ui.zip,
 			members: Vec::new(),
@@ -776,7 +789,7 @@ pub(super) fn search_menu(
 //------------------------------------------------------------------------------
 /**
  * ツリーで確定した path と画面座標 point に対し、UI スレッドで専用メニューを開きます。
- * ui の選択は開く操作だけで変え、転送中のドライブ照会は drive_jobs、通常操作は jobs に渡します。
+ * ui の選択は開く操作だけで変え、変更処理中のプロパティ照会は drive_jobs、通常操作は jobs に渡します。
  * 取消では操作せず、メニュー生成や画面更新の失敗は呼び出し元へ返します
  */
 //------------------------------------------------------------------------------
