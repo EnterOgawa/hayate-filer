@@ -716,6 +716,12 @@ SSHの秘密鍵はファイルの場所だけを記録します。鍵ファイ�
 
 ## 📝 Hayate Notes で、複数の PC からメモを開く（試用版）
 
+左のツリーでページを選び、右の編集エリアに文章や表、画像をまとめられます。たとえば「春の展示会」では、当日の進行、搬入リスト、会場案内を別々のページに整理できます。全ページから「搬入口」を探すなら、左上の「ノート全体を検索」に入力します。検索結果を選ぶと該当行に移動します。
+
+![Hayate Notesの使用例。左で「01 当日の進行」を選び、右に時刻・作業・担当・備考の表と開場前のチェック項目を表示](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/notes-editor.png)
+
+### 初回の設定
+
 OneDrive、Google Drive、Dropbox のいずれかの同期アプリにサインインし、ツールバーのバスケットの右にある青いノートのアイコンを押します。初回は設定ウィザードが開き、次回からは前回のノートを直接開きます。保存先を変えるときは「ツール」→「Hayate Notes…」を選びます。
 
 ![Hayate Notesの初回設定。保存に使うクラウドを選んで「次へ」を押します](https://raw.githubusercontent.com/EnterOgawa/hayate-filer/images/notes-setup.png)
