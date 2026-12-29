@@ -2,7 +2,7 @@
 /*!
  * - ファイル: actions.rs
  * - 概要: サムネイルの選択画像を本体のファイル操作に渡し、確定した変更を反映します
- * - バージョン: 01.00.02
+ * - バージョン: 01.01.00
  * - 作成日: 2026/12/21
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -123,13 +123,17 @@ pub(super) fn run(ui: &mut Screen, jobs: &mut Jobs, id: usize) {
 	}
 	let origin = Origin(Rc::downgrade(&g.token));
 	let t = g.cards.labels;
-	if jobs.busy() || rename::editing(ui) {
+	if rename::editing(ui) {
 		origin.notice(ui, t.context_busy);
 		return;
 	}
 	let selected = g.cards.selected.get();
 	let path = g.cards.paths.borrow()[selected].clone();
 	if id == RENAME {
+		if Jobs::occupied(&path) {
+			origin.notice(ui, t.context_busy);
+			return;
+		}
 		let owner = g.frame.handle;
 		if rename::image(ui, owner, path, origin.clone()).is_err() {
 			origin.notice(ui, t.rename_failed);
@@ -146,7 +150,7 @@ pub(super) fn run(ui: &mut Screen, jobs: &mut Jobs, id: usize) {
 			.and_then(|card| card.identity);
 		// 未読込や識別不能の場合は削除を依頼せず、カードとファイルを保持する
 		if identity.is_some_and(|identity| jobs.delete_image(id, path, identity)) {
-			jobs.gallery = Some(origin);
+			jobs.set_gallery(origin);
 		} else {
 			let message = if id == file_job::PERMANENT {
 				t.local_delete_error
@@ -167,7 +171,7 @@ pub(super) fn run(ui: &mut Screen, jobs: &mut Jobs, id: usize) {
 		sequence: unsafe { DataExchange::GetClipboardSequenceNumber() },
 	};
 	if jobs.enqueue(request, None) {
-		jobs.gallery = Some(origin);
+		jobs.set_gallery(origin);
 	} else {
 		origin.notice(ui, t.context_error);
 	}

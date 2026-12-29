@@ -2,7 +2,7 @@
 /*!
  * - ファイル: engine.rs
  * - 概要: 同期セットの差分を確定し、承認された一方向の反映をワーカーで行います
- * - バージョン: 01.07.02
+ * - バージョン: 01.09.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -190,6 +190,15 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+	//------------------------------------------------------------------------------
+	/** entry に対応する側の比較済みサイズと更新日時を返します。未存在とフォルダは None です */
+	//------------------------------------------------------------------------------
+	pub(super) fn file_info(&self, entry: &Entry, source: bool) -> Option<(u64, u64)> {
+		let tree = if source { &self.source } else { &self.target };
+		let stamp = tree.items.get(&entry.path)?;
+		Some((stamp.size?, stamp.modified))
+	}
+
 	//------------------------------------------------------------------------------
 	/** 差分 index（0 始まり）が同期先の新しい通常ファイルなら比較済みの FILETIME を同期元、同期先の順で返し、対象外や範囲外では None を返します */
 	//------------------------------------------------------------------------------
@@ -692,6 +701,12 @@ pub(super) fn execute_with_progress(
 	// 件数は他のメモリと独立した通知であり、完了結果はワーカーの返り値で公開する
 	progress.store(0, Ordering::Relaxed);
 	check_overlap(&plans, cancel)?;
+	// 再比較から最後の削除までペア両側を他のファイル変更から保護する
+	let _claim = crate::win32::file_job::reservation::Reservation::change(
+		plans
+			.iter()
+			.flat_map(|p| [p.source.root.as_path(), p.target.root.as_path()]),
+	)?;
 	// 画面で確認できる更新だけを除外できるよう、元の計画上ですべての指定を検査する
 	for &(pair, index) in skip {
 		check(cancel)?;

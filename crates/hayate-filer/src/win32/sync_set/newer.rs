@@ -2,7 +2,7 @@
 /*!
  * - ファイル: newer.rs
  * - 概要: 同期先の方が新しいファイルの確認とスキップ選択を扱います
- * - バージョン: 01.00.01
+ * - バージョン: 01.01.00
  * - 作成日: 2026/12/21
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -35,7 +35,7 @@ const HINT: usize = 2433;
 /// 同期先が新しいファイルの選択と計画の対応です
 pub(super) struct Row {
 	/// ペア番号とその中の差分番号です
-	key: (usize, usize),
+	pub(super) key: (usize, usize),
 	/// 両側の更新日時と同期先の絶対パスです
 	text: Vec<u16>,
 }
@@ -62,7 +62,7 @@ impl Row {
 //------------------------------------------------------------------------------
 /** FILETIME 値 ticks を現地時刻にし、fine なら秒未満も示します。変換範囲外では元の値を表示します */
 //------------------------------------------------------------------------------
-fn local_time(ticks: u64, fine: bool) -> String {
+pub(super) fn local_time(ticks: u64, fine: bool) -> String {
 	const EPOCH: u64 = 116_444_736_000_000_000;
 	let delta = ticks.abs_diff(EPOCH);
 	let duration = Duration::new(delta / 10_000_000, (delta % 10_000_000) as u32 * 100);
@@ -187,13 +187,15 @@ impl Dialog {
 				);
 			}
 		}
+		let rows_height = if visible { height - height / 2 } else { height };
 		place(
-			self.child(DIFF),
+			self.child(super::table::LIST),
 			u,
 			4 * u + u / 2,
 			width,
-			if visible { height - height / 2 } else { height },
-		)
+			rows_height,
+		)?;
+		place(self.child(DIFF), u, 4 * u + u / 2, width, rows_height)
 	}
 
 	//------------------------------------------------------------------------------
@@ -213,6 +215,7 @@ impl Dialog {
 	pub(super) fn update_summary(&self) -> io::Result<()> {
 		// 表示準備中は比較結果を受け取る処理で初期件数を設定する
 		if let Some(p) = &self.preview {
+			self.redraw_table();
 			self.set(STATUS, p.summary(self.t, self.selection_count(p)?));
 		}
 		Ok(())

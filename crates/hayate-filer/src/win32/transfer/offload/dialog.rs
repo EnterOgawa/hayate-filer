@@ -2,7 +2,7 @@
 /*!
  * - ファイル: dialog.rs
  * - 概要: 退避の転送状況と照合結果を表示し、削除の承認をワーカーへ返します
- * - バージョン: 01.00.00
+ * - バージョン: 01.01.00
  * - 作成日: 2026/12/27
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -124,6 +124,8 @@ pub(in crate::win32) struct Offload {
 	cancel: HWND,
 	/// 選択時の元パス
 	source: PathBuf,
+	/// 確認中も元と転送先への重複した変更を防ぎます
+	claim: Option<std::sync::Arc<crate::win32::file_job::reservation::Reservation>>,
 	/// 退避先の親
 	base: PathBuf,
 	/// 共有する進捗
@@ -231,6 +233,7 @@ impl Offload {
 			approve,
 			cancel,
 			source: src.to_owned(),
+			claim: None,
 			base,
 			state: Arc::default(),
 			rx: None,
@@ -250,6 +253,11 @@ impl Offload {
 	//------------------------------------------------------------------------------
 	fn begin(&mut self) -> io::Result<()> {
 		let (tx, rx) = mpsc::channel();
+		let claim = Some(crate::win32::file_job::reservation::Reservation::transfer(
+			std::slice::from_ref(&self.source),
+			&self.base,
+			true,
+		)?);
 		let source = self.source.clone();
 		let dest = self.base.clone();
 		let state = self.state.clone();
@@ -262,6 +270,7 @@ impl Offload {
 				});
 				let _ = tx.send(Notice::Done(result));
 			})?;
+		self.claim = claim;
 		self.rx = Some(rx);
 		text(
 			self.note,
@@ -324,6 +333,7 @@ impl Offload {
 			}
 		};
 		self.rx = None;
+		self.claim = None;
 		self.step = Step::Done;
 		match result {
 			Ok(()) => {

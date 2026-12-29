@@ -2,7 +2,7 @@
 /*!
  * - ファイル: context.rs
  * - 概要: ファイル一覧の右クリックとキー操作を同じ選択対象に適用します
- * - バージョン: 01.34.00
+ * - バージョン: 01.35.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -643,13 +643,15 @@ pub(super) fn dispatch(
 			}
 			return Ok(());
 		}
-		RENAME if jobs.busy() => return status::notice(ui, t.context_busy),
+		RENAME if Jobs::selection_busy(ui) => return status::notice(ui, t.context_busy),
 		RENAME => return super::rename::start(ui),
 		_ => {}
 	}
-	// 実行中のファイル変更や名前変更と競合する依頼を受け付けない
-	if super::rename::busy(ui)
-		|| (jobs.busy() && !(jobs.allows_browsing() && matches!(id, file_job::PROPERTIES | HASH)))
+	// 改名対象の重複と取り消し時の履歴の競合だけを抑止する
+	if (super::rename::busy(ui)
+		&& matches!(id, ADD_DATE | NEW_FOLDER | NEW_TEXT | UNDO_BATCH | PASTE))
+		|| (id == UNDO_BATCH && jobs.history_busy())
+		|| (id == ADD_DATE && Jobs::selection_busy(ui))
 	{
 		return status::notice(ui, t.context_busy);
 	}

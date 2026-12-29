@@ -2,7 +2,7 @@
 /*!
  * - ファイル: transfer.rs
  * - 概要: 通常ファイルのコピーを並列実行し、進捗と中止を管理
- * - バージョン: 01.21.00
+ * - バージョン: 01.22.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -371,8 +371,7 @@ pub(super) type Ask<'a> = dyn Fn(&Path, usize, usize) -> Decision + 'a;
 struct Plan {
 	/// 列挙時に大容量と判定したファイルの番号です
 	large: HashSet<usize>,
-	/// 共有宛ての大容量ファイルだけ同時実行を一件に制限します
-	gate: std::sync::Mutex<()>,
+
 	/// 共有宛ての計画です。ドライブ種別は一度だけ取得します
 	remote: bool,
 	/// 併合先になる既存フォルダの番号です
@@ -882,10 +881,22 @@ fn consume(plan: &Plan, next: &AtomicUsize, progress: &Progress) -> io::Result<(
 		let (source, dest) = item.paths(plan);
 		progress.check()?;
 		// 待機中に他のワーカーが失敗した場合も、新しい転送を始めない
-		let _gate = plan
-			.large
-			.contains(&index)
-			.then(|| plan.gate.lock().unwrap_or_else(|e| e.into_inner()));
+		// 転送ごとの担当数にかかわらず共有への大容量送信を本体内で一件に制限する
+		static LARGE_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+		let _gate = if plan.large.contains(&index) {
+			Some(loop {
+				match LARGE_GATE.try_lock() {
+					Ok(guard) => break guard,
+					Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+					Err(std::sync::TryLockError::WouldBlock) => {
+						progress.check()?;
+						std::thread::sleep(std::time::Duration::from_millis(50));
+					}
+				}
+			})
+		} else {
+			None
+		};
 		progress.check()?;
 		let large =
 			(plan.single_size >= LARGE_FILE_BYTES && plan.remote && !file::network(&source))

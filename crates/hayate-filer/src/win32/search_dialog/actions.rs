@@ -2,7 +2,7 @@
 /*!
  * - ファイル: actions.rs
  * - 概要: 検索で選んだ対象を保持し、主画面と同じファイル操作を行います
- * - バージョン: 01.02.01
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -230,11 +230,6 @@ pub(super) fn input(
 	} else {
 		return false;
 	};
-	// 実行中の操作があるときは発行元で案内する
-	if jobs.busy() {
-		target.notice(d.labels.context_busy);
-		return true;
-	}
 	let request = Request {
 		id,
 		zip: ui.zip,

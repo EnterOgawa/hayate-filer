@@ -2,7 +2,7 @@
 /*!
  * - ファイル: activate.rs
  * - 概要: ファイルの種類から開く方法を決定します
- * - バージョン: 01.11.00
+ * - バージョン: 01.12.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -196,8 +196,8 @@ pub(super) fn file(
 	}
 	let labels = ui.layout.language.labels();
 	let browsing = jobs.allows_browsing();
-	// 閲覧を許可しない処理中と改名中は対象を開かない
-	if (jobs.busy() && !browsing) || rename::busy(ui) {
+	// 名前の入力中は編集欄での確定を優先する
+	if rename::editing(ui) {
 		return status::notice(ui, labels.context_busy);
 	}
 	let path = pane.tabs[pane.current].path.join(&entry.name);

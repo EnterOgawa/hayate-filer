@@ -2,7 +2,7 @@
 /*!
  * - ファイル: basket.rs
  * - 概要: 複数フォルダの項目を一時登録し、確定した順序で一括操作へ渡します
- * - バージョン: 01.02.01
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/23
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -348,8 +348,8 @@ impl Dialog {
 			COPY | CUT | ZIP | FTP | MERGE if !self.paths.is_empty() => {}
 			_ => return Ok(()),
 		}
-		// 進行中の改名やファイル変更に重ねて一括操作を開始しない
-		if jobs.busy() || rename::busy(ui) {
+		// 改名の確定前に一括操作を開始しない
+		if rename::editing(ui) {
 			return self.refresh(labels.basket_busy);
 		}
 		let paths = self.paths.clone();

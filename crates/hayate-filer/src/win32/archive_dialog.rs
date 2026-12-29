@@ -2,7 +2,7 @@
 /*!
  * - ファイル: archive_dialog.rs
  * - 概要: 書庫内のパスを仮想一覧に表示し、選択項目の閲覧とコピーを行います
- * - バージョン: 01.08.01
+ * - バージョン: 01.09.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -312,8 +312,8 @@ impl Dialog {
 		zip: crate::zip_settings::ZipSettings,
 		t: &crate::language::Labels,
 	) {
-		// 実行中の操作と書庫の展開を重ねない
-		if jobs.busy() || self.opening.is_some() {
+		// 同一の書庫画面での重複したコピーや展開を防ぐ
+		if self.copying || self.opening.is_some() {
 			self.tell(t.context_busy);
 			return;
 		}

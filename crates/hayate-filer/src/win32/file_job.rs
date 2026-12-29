@@ -1,8 +1,8 @@
 //------------------------------------------------------------------------------
 /*!
  * - ファイル: file_job.rs
- * - 概要: 一覧で確定したファイル操作を専用スレッドで直列に実行します
- * - バージョン: 01.44.00
+ * - 概要: 一覧で確定した独立したファイル操作を複数の専用スレッドで実行します
+ * - バージョン: 01.45.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -42,6 +42,10 @@ use windows_sys::Win32::{
 };
 
 mod archive_progress;
+pub(super) mod reservation;
+use reservation::Reservation;
+/// クリップボード所有元の STA と転送 STA が共有する確定済みパスです
+type Cache = Arc<std::sync::Mutex<Option<Arc<CopiedPaths>>>>;
 mod deletion;
 mod send_to;
 
@@ -305,6 +309,10 @@ fn paste(
 					}
 					// 切り取りの完了通知と特殊形式は従来どおりシェルに任せる
 					Ok(Some((paths, true))) => {
+						let _claim = match Reservation::transfer(&paths, destination, true) {
+							Ok(value) => value,
+							Err(error) => return Outcome::Done(Err(error)),
+						};
 						let undo = Undo::before_move(&paths, destination);
 						return match execute(&job, clipboard) {
 							Ok(()) => Outcome::Copied(
@@ -317,6 +325,10 @@ fn paste(
 					Ok(None) => return Outcome::Done(execute(&job, clipboard)),
 					Err(error) => return Outcome::Done(Err(error)),
 				}
+			};
+			let _claim = match Reservation::transfer(sources, destination, false) {
+				Ok(value) => value,
+				Err(error) => return Outcome::Done(Err(error)),
 			};
 			match responsive_copy(|| {
 				transfer::copy_fixed(
@@ -344,7 +356,14 @@ fn paste(
 			destination,
 			direct,
 		} => {
-			if direct && let Some(parent) = move_origin(&sources, &destination) {
+			let origin = direct
+				.then(|| move_origin(&sources, &destination))
+				.flatten();
+			let _claim = match Reservation::transfer(&sources, &destination, origin.is_some()) {
+				Ok(value) => value,
+				Err(error) => return Outcome::Done(Err(error)),
+			};
+			if let Some(parent) = origin {
 				let undo = Undo::before_move(&sources, &destination);
 				let result = shell_menu::transfer_dropped(&sources, &destination, true);
 				let undo = undo.and_then(Undo::after_move);
@@ -423,6 +442,8 @@ pub(super) fn parts_error(t: &crate::language::Labels, error: &io::Error) -> &'s
 
 /// 専用 STA がコピーに成功したときのパスとクリップボードの通番です
 struct CopiedPaths {
+	/// 公開した STA の識別子です
+	thread: u32,
 	/// シェルへの公開直後の通番です
 	sequence: u32,
 	/// 選択変更後にも維持する絶対パスです
@@ -441,8 +462,7 @@ impl CopiedPaths {
 		unsafe {
 			let owner = DataExchange::GetClipboardOwner();
 			!owner.is_null()
-				&& wm::GetWindowThreadProcessId(owner, std::ptr::null_mut())
-					== windows_sys::Win32::System::Threading::GetCurrentThreadId()
+				&& wm::GetWindowThreadProcessId(owner, std::ptr::null_mut()) == self.thread
 				&& DataExchange::GetClipboardSequenceNumber() == sequence
 		}
 	}
@@ -460,7 +480,7 @@ fn dispatch(
 	task: Task,
 	clipboard: &mut super::archive_dialog::Clipboard,
 	owner: usize,
-	copied: &mut Option<CopiedPaths>,
+	copied: &Cache,
 	ask: &deletion::Ask<'_>,
 	confirm: &(impl Fn(&std::path::Path, usize, usize) -> transfer::Decision + Sync),
 ) -> Outcome {
@@ -513,14 +533,17 @@ fn dispatch(
 			super::theme::set(previous);
 			Outcome::Done(result)
 		}
-		Task::Paste(request, progress) => paste(
-			request,
-			&progress,
-			clipboard,
-			owner,
-			copied.as_ref(),
-			confirm,
-		),
+		Task::Paste(request, progress) => {
+			let snapshot = copied.lock().unwrap_or_else(|e| e.into_inner()).clone();
+			paste(
+				request,
+				&progress,
+				clipboard,
+				owner,
+				snapshot.as_deref(),
+				confirm,
+			)
+		}
 		Task::Approved(plan, _) => match plan.run_with(ask) {
 			Ok(paths) => Outcome::Deleted(paths),
 			Err(e) => Outcome::Done(Err(e)),
@@ -572,17 +595,19 @@ fn dispatch(
 			}
 		}
 		Task::Start(job, _, None) if job.id == COPY && job.members.is_empty() => {
-			*copied = None;
+			*copied.lock().unwrap_or_else(|e| e.into_inner()) = None;
 			let result = execute(&job, clipboard);
 			if result.is_ok() {
 				// SAFETY: シェルのコピー完了後、遅延描画を要求せずに通番を取得します
 				let sequence = unsafe { DataExchange::GetClipboardSequenceNumber() };
 				let saved = CopiedPaths {
+					// SAFETY: 現在のスレッド番号だけを取得します
+					thread: unsafe { Threading::GetCurrentThreadId() },
 					sequence,
 					paths: job.paths,
 				};
 				if saved.matches(sequence) {
-					*copied = Some(saved);
+					*copied.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(saved));
 				}
 			}
 			Outcome::Done(result)
@@ -685,28 +710,29 @@ fn worker(
 	results: SyncSender<Outcome>,
 	wake: Arc<OwnedHandle>,
 	owner: usize,
+	copied: Cache,
 ) {
 	// SAFETY: 新規スレッドの OLE 初期化。成功時は同じスレッドで一度終了する
 	if unsafe { Ole::OleInitialize(null()) } < 0 {
 		return;
 	}
 	let mut clipboard = super::archive_dialog::Clipboard::default();
-	let mut copied: Option<CopiedPaths> = None;
+	let mut published = false;
+
 	// 要求の切断または終了通知まで専用スレッドで処理する
 	loop {
-		if copied.as_ref().is_some_and(|c| !c.matches(c.sequence)) {
-			copied = None;
-		}
 		match requests.try_recv() {
 			Ok(job) => {
 				let paste = matches!(&job, Task::Paste(..));
+				published |=
+					matches!(&job,Task::Start(request,..) if matches!(request.id,COPY|CUT));
 				// 受信側の終了後には新しい依頼を実行しない
 				if results
 					.send(dispatch(
 						job,
 						&mut clipboard,
 						owner,
-						&mut copied,
+						&copied,
 						&|path, issue| {
 							// UI スレッドでは待たず、回答経路が消えたときは中止する
 							let (send, recv) = mpsc::sync_channel(1);
@@ -740,7 +766,18 @@ fn worker(
 				}
 			}
 			Err(TryRecvError::Disconnected) => break,
-			Err(TryRecvError::Empty) => clipboard.collect(),
+			Err(TryRecvError::Empty) => {
+				if published {
+					clipboard.collect();
+					let mut cache = copied.lock().unwrap_or_else(|e| e.into_inner());
+					if cache
+						.as_ref()
+						.is_some_and(|entry| !entry.matches(entry.sequence))
+					{
+						*cache = None;
+					}
+				}
+			}
 		}
 		pump_shell_messages();
 		// SAFETY: 共有する自動リセットイベントは待機終了後まで有効
@@ -751,14 +788,26 @@ fn worker(
 	clipboard.finish();
 	// SAFETY: この STA が設定した OLE データを解放前に実体化する
 	unsafe {
-		Ole::OleFlushClipboard();
+		if published {
+			Ole::OleFlushClipboard();
+		}
 		Ole::OleUninitialize();
 	}
 }
 
-/// 同時に一件だけ受理し、列挙の世代とは独立に完了を回収します
+/// 操作ごとに独立した専用 STA を割り当て、列挙の世代とは独立に完了を回収します
 #[derive(Default)]
 pub(super) struct Jobs {
+	/// 親だけが保持する再利用可能な独立 STA です。親 STA はクリップボードの所有に使います
+	lanes: Vec<Jobs>,
+	/// 最後に受理した操作のスロットです
+	last: Option<usize>,
+	/// 切り取りまたはドロップで操作履歴に移動を追加する可能性があります
+	may_move: bool,
+	/// 実行終了まで維持する変更対象です
+	reservation: Option<Arc<Reservation>>,
+	/// 所有元 STA と通番を確認するための共有情報です
+	cache: Cache,
 	/// 退避中の確認と進捗を保持し、主画面では閲覧を許可します
 	offload: Option<transfer::Offload>,
 	/// 所有元の UI へポインタを含まない完了通知を送るための宛先です
@@ -789,13 +838,37 @@ pub(super) struct Jobs {
 
 impl Jobs {
 	//------------------------------------------------------------------------------
+	/** クリップボード以外の操作に空き STA を割り当てます。上限時は実行中の操作を保持します */
+	//------------------------------------------------------------------------------
+	fn free_lane(&mut self) -> Option<usize> {
+		let index = self
+			.lanes
+			.iter()
+			.position(|j| j.active.is_none() && j.offload.is_none())
+			.unwrap_or(self.lanes.len());
+		if index == self.lanes.len() {
+			if index >= 16 {
+				return None;
+			}
+			self.lanes.push(Self {
+				owner: self.owner,
+				cache: Arc::clone(&self.cache),
+				..Self::default()
+			});
+		}
+
+		Some(index)
+	}
+
+	//------------------------------------------------------------------------------
 	/** 一覧の source を固定して退避画面を開きます。実行中の変更と競合する場合は既存の画面を保ちます */
 	//------------------------------------------------------------------------------
 	pub(super) fn offload(&mut self, ui: &mut Screen, source: &std::path::Path) -> io::Result<()> {
-		if !self.busy()
-			&& let Some(window) = transfer::Offload::new(ui, source)?
-		{
-			self.offload = Some(window);
+		let Some(index) = self.free_lane() else {
+			return status::notice(ui, ui.layout.language.labels().context_busy);
+		};
+		if let Some(window) = transfer::Offload::new(ui, source)? {
+			self.lanes[index].offload = Some(window);
 		}
 		Ok(())
 	}
@@ -804,6 +877,12 @@ impl Jobs {
 	/** UI で通常コピー中の作成済み項目を受け取り、未確定の操作では一覧の反映を延期します */
 	//------------------------------------------------------------------------------
 	pub(super) fn defer_listing(&self, live: &mut super::list::live::Live) -> bool {
+		let mut defer = true;
+		for lane in &self.lanes {
+			if lane.active == Some(PASTE) && !lane.defer_listing(live) {
+				defer = false;
+			}
+		}
 		if self.active == Some(PASTE)
 			&& let Some(progress) = &self.progress
 			&& let Some(folder) = &self.folder
@@ -814,7 +893,7 @@ impl Jobs {
 			}
 			return false;
 		}
-		self.busy()
+		defer && self.busy()
 	}
 
 	//------------------------------------------------------------------------------
@@ -831,6 +910,11 @@ impl Jobs {
 	/** 一覧の Esc で進行中の通常コピーや分割・結合に停止を要求します。完了は poll で受け取ります */
 	//------------------------------------------------------------------------------
 	pub(super) fn cancel_copy(&self) -> bool {
+		// 複数の転送中は一覧の Esc で別の操作を取り消さない
+		let mut copies = self.lanes.iter().filter(|job| job.progress.is_some());
+		if let Some(one) = copies.next() {
+			return copies.next().is_none() && one.cancel_copy();
+		}
 		self.progress
 			.as_ref()
 			.is_some_and(|progress| progress.shared.cancel())
@@ -840,7 +924,9 @@ impl Jobs {
 	/** UI スレッドで msg を退避、コピーまたは書庫の進捗画面が処理したときだけ真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn input(&mut self, msg: &wm::MSG) -> bool {
-		if transfer::Offload::input(&mut self.offload, msg) {
+		if self.lanes.iter_mut().any(|job| job.input(msg))
+			|| transfer::Offload::input(&mut self.offload, msg)
+		{
 			return true;
 		}
 		self.progress
@@ -856,7 +942,8 @@ impl Jobs {
 	/** 退避、貼り付けまたは分割・結合の受理から結果回収まで、Windows への委譲中も含めて真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn transferring(&self) -> bool {
-		matches!(self.active, Some(PASTE | PARTS))
+		self.lanes.iter().any(Self::transferring)
+			|| matches!(self.active, Some(PASTE | PARTS))
 			|| self.offload.as_ref().is_some_and(transfer::Offload::busy)
 	}
 
@@ -864,7 +951,8 @@ impl Jobs {
 	/** 転送・削除・書庫処理・PDF 加工中に変更ジョブを占有せず閲覧できる場合に真を返します */
 	//------------------------------------------------------------------------------
 	pub(super) fn allows_browsing(&self) -> bool {
-		self.transferring()
+		self.lanes.iter().any(Self::busy)
+			|| self.transferring()
 			|| matches!(
 				self.active,
 				Some(
@@ -884,6 +972,9 @@ impl Jobs {
 	//------------------------------------------------------------------------------
 	pub(super) fn notify_exit_blocked(&mut self, ui: &mut Screen) {
 		self.exit_notice = Some(Instant::now());
+		for job in &mut self.lanes {
+			job.exit_notice = self.exit_notice;
+		}
 		let text = ui.layout.language.labels().paste_exit_blocked;
 		let _ = status::notice(ui, text);
 	}
@@ -892,7 +983,9 @@ impl Jobs {
 	/** 操作結果をまだ回収していない間は、競合する改名を抑止します */
 	//------------------------------------------------------------------------------
 	pub(super) fn busy(&self) -> bool {
-		self.active.is_some() || self.offload.as_ref().is_some_and(transfer::Offload::busy)
+		self.lanes.iter().any(Self::busy)
+			|| self.active.is_some()
+			|| self.offload.as_ref().is_some_and(transfer::Offload::busy)
 	}
 
 	//------------------------------------------------------------------------------
@@ -900,9 +993,6 @@ impl Jobs {
 	//------------------------------------------------------------------------------
 	pub(super) fn open_document(&mut self, ui: &mut Screen, path: PathBuf) -> io::Result<()> {
 		let labels = ui.layout.language.labels();
-		if self.busy() {
-			return status::notice(ui, labels.context_busy);
-		}
 		if !self.enqueue_task(OPEN, None, None, Task::OpenDocument(path), None) {
 			return status::notice(ui, labels.open_failed);
 		}
@@ -931,9 +1021,6 @@ impl Jobs {
 		let labels = ui.layout.language.labels();
 		// 直前に閉じたメニューの完了をタイマーより先に回収する
 		drive_jobs.poll(ui)?;
-		if drive_jobs.busy() {
-			return status::notice(ui, labels.context_busy);
-		}
 		// 一覧とツリーで選択済みのプロパティは直接開く
 		if request.id == PROPERTIES {
 			return if drive_jobs.start(request) {
@@ -962,10 +1049,6 @@ impl Jobs {
 	//------------------------------------------------------------------------------
 	pub(super) fn submit(&mut self, ui: &mut Screen, request: Request) -> io::Result<()> {
 		let labels = ui.layout.language.labels();
-		// 受付済みの処理が完了するまで次の操作を断る
-		if self.busy() {
-			return status::notice(ui, labels.context_busy);
-		}
 		// 受付結果に応じて進行中か失敗かを伝える
 		let accepted = if matches!(request.id, COMPUTER_MENU | DRIVE_MENU) {
 			self.enqueue_task(
@@ -1004,10 +1087,6 @@ impl Jobs {
 			return Err(io::ErrorKind::InvalidInput.into());
 		}
 		let labels = ui.layout.language.labels();
-		// 先行ジョブの進捗表示を上書きしない
-		if self.busy() {
-			return status::notice(ui, labels.context_busy);
-		}
 		let display = copy_dialog::Display::default();
 		let folder = destination.clone();
 		let task = Task::Paste(
@@ -1138,10 +1217,97 @@ impl Jobs {
 		task: Task,
 		progress: Option<copy_dialog::Display>,
 	) -> bool {
-		// 実行中の要求を置き換えない
-		if self.busy() {
+		// クリップボードの発行だけを同じ STA に固定する
+		if matches!(id, COPY | CUT) {
+			self.last = None;
+			return self.active.is_none() && self.send(id, folder, search, task, progress);
+		}
+		let Some(index) = self.free_lane() else {
+			return false;
+		};
+		let claim = match &task {
+			Task::Start(r, ..)
+				if !matches!(r.id, OPEN | PROPERTIES | COMMAND_PROMPT | POWERSHELL) =>
+			{
+				Reservation::change(r.paths.iter().map(PathBuf::as_path))
+			}
+			Task::DeleteImage(_, path, _) => Reservation::change([path.as_path()]),
+			Task::Parts(r, _) => Reservation::change(r.paths.iter().map(PathBuf::as_path)),
+			Task::Pages(paths, _) => Reservation::change(paths.iter().map(PathBuf::as_path)),
+			_ => Ok(Arc::default()),
+		};
+		let Ok(claim) = claim else {
+			return false;
+		};
+		let may_move = match &task {
+			Task::Paste(Paste::Drop { direct, .. }, _) => *direct,
+			Task::Paste(Paste::Clipboard(request), _) => !self
+				.cache
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.as_ref()
+				.is_some_and(|saved| saved.matches(request.sequence)),
+			_ => false,
+		};
+		let lane = &mut self.lanes[index];
+		if !lane.send(id, folder, search, task, progress) {
 			return false;
 		}
+		lane.may_move = may_move;
+		lane.cut = self.cut.clone();
+		lane.reservation = Some(claim);
+		self.last = Some(index);
+		true
+	}
+
+	//------------------------------------------------------------------------------
+	/** 最後に受理したサムネイル操作だけに通知先を関連付けます */
+	//------------------------------------------------------------------------------
+	pub(super) fn set_gallery(&mut self, origin: super::viewer::gallery::Origin) {
+		if let Some(i) = self.last {
+			self.lanes[i].gallery = Some(origin);
+		} else {
+			self.gallery = Some(origin);
+		}
+	}
+
+	//------------------------------------------------------------------------------
+	/** 移動の確定で操作履歴の末尾が変わる可能性がある間だけ逆操作を抑止します */
+	//------------------------------------------------------------------------------
+	pub(super) fn history_busy(&self) -> bool {
+		self.lanes
+			.iter()
+			.any(|job| job.active.is_some() && job.may_move)
+	}
+
+	//------------------------------------------------------------------------------
+	/** 指定パスの変更が先行する転送や削除に干渉する場合だけ真を返します */
+	//------------------------------------------------------------------------------
+	pub(super) fn occupied(path: &std::path::Path) -> bool {
+		Reservation::occupied(path)
+	}
+
+	//------------------------------------------------------------------------------
+	/** 選択中の項目が他の操作に使われている間は改名を保留します */
+	//------------------------------------------------------------------------------
+	pub(super) fn selection_busy(ui: &Screen) -> bool {
+		let pane = &ui.panes[ui.active];
+		super::list::selected_indices(pane)
+			.into_iter()
+			.any(|i| Self::occupied(&pane.tabs[pane.current].path.join(&pane.entries[i].name)))
+	}
+
+	//------------------------------------------------------------------------------
+	/** 空き STA に操作と表示先を渡します。起動できなければ対象を変更しません */
+	//------------------------------------------------------------------------------
+	fn send(
+		&mut self,
+		id: usize,
+		folder: Option<PathBuf>,
+		search: Option<Target>,
+		task: Task,
+		progress: Option<copy_dialog::Display>,
+	) -> bool {
 		// 最初の要求でのみ専用スレッドを準備する
 		if self.tx.is_none() {
 			// SAFETY: セキュリティ属性と名前を指定せず、プロセス内専用のイベントを作る
@@ -1153,12 +1319,13 @@ impl Jobs {
 			// SAFETY: 新規作成した有効なハンドルを一度だけ所有型へ移し、両スレッドの解放後に閉じる
 			let wake = Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
 			let worker_wake = Arc::clone(&wake);
+			let cache = Arc::clone(&self.cache);
 			let owner = self.owner;
 			let (tx, requests) = mpsc::sync_channel(1);
 			let (results, rx) = mpsc::sync_channel(1);
 			// 起動できなければ接続済みとして扱わない
 			if std::thread::Builder::new()
-				.spawn(move || worker(requests, results, worker_wake, owner))
+				.spawn(move || worker(requests, results, worker_wake, owner, cache))
 				.is_err()
 			{
 				return false;
@@ -1222,13 +1389,31 @@ impl Jobs {
 	//------------------------------------------------------------------------------
 	pub(super) fn closing(&mut self) -> bool {
 		self.tx = None;
-		self.rx.is_some()
+		let mut waiting = self.rx.is_some();
+		for job in &mut self.lanes {
+			waiting |= job.closing();
+		}
+		waiting
 	}
 
 	//------------------------------------------------------------------------------
 	/** UI で進捗を更新し、確定した変更だけを操作履歴に記録します。コピー・圧縮完了時は開始時の宛先で末尾表示を予約します */
 	//------------------------------------------------------------------------------
 	pub(super) fn poll(&mut self, ui: &mut Screen) -> io::Result<()> {
+		for lane in &mut self.lanes {
+			let result = lane.poll_one(ui);
+			if lane.active.is_none() {
+				lane.reservation = None;
+			}
+			result?;
+		}
+		self.poll_one(ui)
+	}
+
+	//------------------------------------------------------------------------------
+	/** 一つの STA の進捗と結果だけを受け取り、確認応答を元の送信先へ返します */
+	//------------------------------------------------------------------------------
+	fn poll_one(&mut self, ui: &mut Screen) -> io::Result<()> {
 		if let Some(job) = &mut self.offload {
 			job.poll(ui)?;
 		}

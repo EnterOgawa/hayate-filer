@@ -2,7 +2,7 @@
 /*!
  * - ファイル: batch_worker.rs
  * - 概要: 改名・移動の履歴を照合し、上書きせずに変更と復旧を行います
- * - バージョン: 01.02.01
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/20
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -268,8 +268,26 @@ pub(in crate::win32) fn execute_localized(
 	t: &crate::language::Labels,
 ) -> Outcome {
 	// 準備段階での競合なら取り消しの再試行に元の履歴をそのまま残す
-	match prepare(folder, pairs, undo.as_ref(), t) {
-		Ok(batch) => batch.apply(),
+	let paths: Vec<_> = if let Some(history) = undo.as_ref() {
+		let target = history.origin().unwrap_or(folder);
+		history
+			.entries
+			.iter()
+			.flat_map(|entry| [folder.join(&entry.to), target.join(&entry.from)])
+			.collect()
+	} else {
+		pairs
+			.iter()
+			.flat_map(|(from, to, _)| [folder.join(from), folder.join(to)])
+			.collect()
+	};
+	// 変更と復旧だけを予約する。移動直後の読み取り照合は移動元の予約内で行う
+	let claim =
+		crate::win32::file_job::reservation::Reservation::change(paths.iter().map(|p| p.as_path()));
+	match claim
+		.and_then(|guard| prepare(folder, pairs, undo.as_ref(), t).map(|batch| (batch, guard)))
+	{
+		Ok((batch, _guard)) => batch.apply(),
 		Err(error) => Outcome {
 			changes: Vec::new(),
 			undo,
@@ -278,7 +296,6 @@ pub(in crate::win32) fn execute_localized(
 		},
 	}
 }
-
 
 //------------------------------------------------------------------------------
 /** 借用した `file` 自身の識別情報を返します。番号を取得できない媒体では改名を開始しません */

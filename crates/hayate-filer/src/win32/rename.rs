@@ -2,7 +2,7 @@
 /*!
  * - ファイル: rename.rs
  * - 概要: 一覧で選んだ項目の名前を編集し、上書きせずに変更します
- * - バージョン: 01.11.02
+ * - バージョン: 01.12.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -787,6 +787,8 @@ fn perform(source: &Path, request: Request) -> io::Result<Option<batch_worker::U
 	};
 	// 取消や入力側の終了ではハンドルを閉じるだけにする
 	if let Some(name) = name {
+		let _claim =
+			super::file_job::reservation::Reservation::change([source, &folder.join(&name)])?;
 		rename_open_file(&file, &directory, &name)?;
 		return Ok(batch_worker::Undo::single(source, name, &directory, &file));
 	}

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: sync_set.rs
  * - 概要: 手動の同期セットを管理し、差分の確認後に一方向で反映します
- * - バージョン: 01.11.00
+ * - バージョン: 01.13.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -22,6 +22,7 @@
 pub(super) mod catalog;
 mod engine;
 mod newer;
+mod table;
 mod volume;
 
 use super::{
@@ -153,6 +154,10 @@ fn publish(ui: &mut Screen, items: Vec<Item>, index: Option<usize>) -> io::Resul
 
 /// 比較時に対象と表示内容を固定します
 struct Preview {
+	/// ペアごとの見出し行番号です
+	offsets: Vec<usize>,
+	/// 確認画面の表示言語です
+	labels: &'static Labels,
 	/// 実行する操作の一覧です
 	plans: Vec<Plan>,
 	/// 差分確認時の割り当てを実行直前にも照合します
@@ -307,9 +312,11 @@ pub(super) struct Dialog {
 	/// 編集中の登録位置です。新規は None です
 	index: Option<usize>,
 	/// 再比較や編集時に破棄する実行候補です
-	preview: Option<Preview>,
+	preview: Option<std::rc::Rc<Preview>>,
 	/// 追加の確認一覧を閉じるときに戻す差分欄の幅と高さです
 	diff_size: (i32, i32),
+	/// 比較結果の説明を表示中の行番号です
+	hovered_action: Option<usize>,
 	/// 実行を承認した時点の同期先です。終了時の再表示に使います
 	mirror_targets: Vec<PathBuf>,
 	/// 同時には一つだけ実行するジョブです
@@ -387,7 +394,7 @@ fn display_path(path: &std::path::Path, binding: &Option<(String, u32)>, preview
 //------------------------------------------------------------------------------
 fn compare(
 	mut item: Item,
-	t: &Labels,
+	t: &'static Labels,
 	cancel: &AtomicBool,
 	progress: &ScanProgress,
 ) -> io::Result<Done> {
@@ -397,8 +404,10 @@ fn compare(
 	let mut counts = [0usize; 3];
 	let mut newer = Vec::new();
 	let mut lines = String::new();
+	let mut offsets = Vec::with_capacity(plans.len());
 	// 登録された順に全ペアの差分を並べ、同名の相対パスでも同期先を区別できるようにする
 	for (pi, (pair, plan)) in item.pairs.iter().zip(&plans).enumerate() {
+		offsets.push(pi + counts.iter().sum::<usize>());
 		let _ = write!(
 			lines,
 			"{}  {}\r\n{}  {}\r\n\r\n",
@@ -445,6 +454,8 @@ fn compare(
 	}
 	Ok(Done::Compared(
 		Box::new(Preview {
+			offsets,
+			labels: t,
 			plans,
 			counts,
 			newer,
@@ -505,10 +516,10 @@ impl Dialog {
 		let (width, height) = unsafe {
 			(
 				// 実行時は差分の相対パスを確認できるよう登録画面より広く取る
-				((if run { 76 } else { 63 }) * u)
+				((if run { 104 } else { 63 }) * u)
 					.min((wm::GetSystemMetrics(wm::SM_CXSCREEN) - 48).max(560)),
 				// 差分一覧に行数を確保しつつ、下部の操作欄も画面内に収める
-				((if run { 43 } else { 30 }) * u)
+				((if run { 53 } else { 30 }) * u)
 					.min((wm::GetSystemMetrics(wm::SM_CYSCREEN) - 100).max(360)),
 			)
 		};
@@ -554,7 +565,9 @@ impl Dialog {
 		};
 		// 実行画面では同期先の変更に関する警告と確認用の一覧を先に示す
 		if matches!(request, Request::Run) {
-			label(2426, t.sync_warning, u, u, w)?;
+			label(2426, t.sync_warning, u, u, w - 13 * u)?;
+			button(table::TOGGLE, t.compare_text, right - 12 * u, u / 2, 12 * u)?;
+			table::create(&frame, t, w, u)?;
 			let output = frame::child(
 				&frame,
 				w!("EDIT"),
@@ -719,6 +732,7 @@ impl Dialog {
 			items: None,
 			index: None,
 			preview: None,
+			hovered_action: None,
 			diff_size: (w, bottom - 9 * u - u / 2),
 			mirror_targets: Vec::new(),
 			job: None,
@@ -956,6 +970,10 @@ impl Dialog {
 			// 実行画面では比較結果が確定するまで適用を許可しない
 			if matches!(self.request, Request::Run) {
 				kb::EnableWindow(self.child(SCAN), (ready && self.index.is_some()).into());
+				kb::EnableWindow(
+					self.child(table::TOGGLE),
+					(ready && self.preview.is_some()).into(),
+				);
 				kb::EnableWindow(self.child(RUN), (ready && self.preview.is_some()).into());
 				kb::EnableWindow(
 					self.child(STOP),
@@ -1185,6 +1203,7 @@ impl Dialog {
 			return Ok(());
 		};
 		self.preview = None;
+		self.reset_table();
 		self.show_newer(&[])?;
 		self.set(DIFF, "");
 		let t = self.t;
@@ -1253,6 +1272,8 @@ impl Dialog {
 			return Ok(());
 		}
 		match word {
+			table::DETAIL => self.table_detail(),
+			table::TOGGLE if self.preview.is_some() => self.toggle_table(),
 			SCAN if self.index.is_some() => self.scan()?,
 			_ if word & 0xffff == newer::LIST => self.update_summary()?,
 			newer::SKIP_ALL | newer::OVERWRITE_ALL if self.preview.is_some() => {
@@ -1275,6 +1296,8 @@ impl Dialog {
 				}
 				// 承認された計画を一度だけ取り出してワーカーへ移す
 				if let Some(p) = self.preview.take() {
+					self.reset_table();
+					let p = std::rc::Rc::try_unwrap(p).map_err(|_| io::ErrorKind::InvalidData)?;
 					let t = self.t;
 					self.show_newer(&[])?;
 					self.mirror_targets =
@@ -1375,7 +1398,9 @@ impl Dialog {
 				} else {
 					self.show_newer(&p.newer)?;
 					self.set(STATUS, p.summary(self.t, p.newer.len()));
-					self.preview = Some(*p);
+					let p = std::rc::Rc::new(*p);
+					self.publish_table(&p)?;
+					self.preview = Some(p);
 				}
 			}
 			Done::Mirrored(n) => {
@@ -1398,6 +1423,7 @@ impl Dialog {
 		self.preview = None;
 		// 失敗した比較で使った選択は再利用しない
 		if matches!(self.request, Request::Run) {
+			self.reset_table();
 			let _ = self.show_newer(&[]);
 		}
 		// 承認前の差分確認では、取り消した一覧も更新済みファイルの案内も残さない
@@ -1607,6 +1633,10 @@ pub(super) fn input(ui: &mut Screen, msg: &wm::MSG) -> bool {
 	let Some(mut d) = ui.sync.take() else {
 		return false;
 	};
+	// 比較結果のアイコンを指す間だけ下欄に操作名を添えます
+	if msg.message == wm::WM_MOUSEMOVE && d.preview.is_some() {
+		d.hover_action(msg);
+	}
 	// 閉じる操作と Esc を同じ終了手順に揃える
 	if (msg.message == frame::COMMAND && msg.wParam == 2)
 		|| (msg.message == wm::WM_KEYDOWN && msg.wParam == kb::VK_ESCAPE as usize)

@@ -2,7 +2,7 @@
 /*!
  * - ファイル: frame.rs
  * - 概要: 画面の生成と Win32 資源の寿命を管理します
- * - バージョン: 01.43.00
+ * - バージョン: 01.44.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -271,6 +271,10 @@ pub(super) fn popup(
 	width: i32,
 	height: i32,
 ) -> io::Result<Frame> {
+	let cascade = matches!(
+		name,
+		"HayateFiler.CopyProgress" | "HayateFiler.ArchiveProgress" | "HayateFiler.Offload"
+	);
 	let (instance, name) = register(name)?;
 	let mut frame = empty(owner.points)?;
 	let style = wm::WS_POPUP | wm::WS_CAPTION | wm::WS_SYSMENU | wm::WS_MINIMIZEBOX;
@@ -298,9 +302,41 @@ pub(super) fn popup(
 	let x = (parent.right - width - frame.px * 2)
 		.min(area.right - width)
 		.max(area.left);
-	let y = (parent.bottom - height - frame.px * 4)
+	let mut y = (parent.bottom - height - frame.px * 4)
 		.min(area.bottom - height)
 		.max(area.top);
+	// 同じ種類の進捗画面が重なるときだけ、先行画面の表題を選択できる位置にずらす
+	if cascade {
+		let mut positions = Vec::new();
+		let mut previous = null_mut();
+		// SAFETY: 登録済みクラス名を保持し、同じスレッドの既存窓から矩形のみを取得する
+		unsafe {
+			let thread = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+			for _ in 0..64 {
+				previous = wm::FindWindowExW(null_mut(), previous, name.as_ptr(), null());
+				if previous.is_null() {
+					break;
+				}
+				let mut rect = RECT::default();
+				if wm::GetWindowThreadProcessId(previous, null_mut()) == thread
+					&& wm::GetWindowRect(previous, &mut rect) != 0
+					&& (rect.left - x).abs() < width
+				{
+					positions.push(rect.top);
+				}
+			}
+		}
+		let step = frame.px.max(12) * 3;
+		if let Some(candidate) =
+			(0..=positions.len() as i32)
+				.map(|i| y - i * step)
+				.find(|candidate| {
+					*candidate >= area.top
+						&& positions.iter().all(|pos| (pos - candidate).abs() >= step)
+				}) {
+			y = candidate;
+		}
+	}
 	let parent = if owner.handle == MAIN_WINDOW.get() {
 		null_mut()
 	} else {

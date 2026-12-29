@@ -2,7 +2,7 @@
 /*!
  * - ファイル: drag_copy.rs
  * - 概要: 選択したファイルをドラッグし、一覧、タブ、ツリー上で転送します
- * - バージョン: 01.03.00
+ * - バージョン: 01.04.00
  * - 作成日: 2026/12/19
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -224,7 +224,7 @@ pub(super) fn receive(
 	};
 	let t = ui.layout.language.labels();
 	// 転送先を変更する他のジョブとの競合を防ぐ
-	if jobs.busy() || super::rename::busy(ui) {
+	if direct && super::rename::busy(ui) {
 		return status::notice(ui, t.context_busy);
 	}
 	// 一部だけの取得でコピーを始めない

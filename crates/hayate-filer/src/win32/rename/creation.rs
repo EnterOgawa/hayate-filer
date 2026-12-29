@@ -2,7 +2,7 @@
 /*!
  * - ファイル: creation.rs
  * - 概要: 一覧の空欄で新しいフォルダーと文書を作成します
- * - バージョン: 01.02.01
+ * - バージョン: 01.03.00
  * - 作成日: 2026/12/18
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -65,6 +65,7 @@ fn make(folder: &Path, stem: &str, directory: bool) -> io::Result<String> {
 			name.push_str(".txt");
 		}
 		let path = folder.join(&name);
+		let _claim = crate::win32::file_job::reservation::Reservation::change([path.as_path()])?;
 		// フォルダと文書のどちらも既存項目を上書きしない方法で作成する
 		let result = if directory {
 			std::fs::create_dir(path)

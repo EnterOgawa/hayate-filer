@@ -2,7 +2,7 @@
 /*!
  * - ファイル: win32.rs
  * - 概要: 共有ツリーと各ペインの表示要求を UI スレッドで調停します
- * - バージョン: 01.84.00
+ * - バージョン: 01.85.00
  * - 作成日: 2026/12/17
  * - 制作者: Shunji Ogawa
  * - 著作権: Copyright (c) 2026 EnterSystem CO.,LTD.
@@ -740,7 +740,7 @@ pub(super) fn run(
 						toolbox::EXPORT | toolbox::SECURE_EXPORT | toolbox::IMPORT => {
 							backup.start(&mut ui, id)
 						}
-						_ => toolbox::execute(&mut ui, id, jobs.busy()),
+						_ => toolbox::execute(&mut ui, id, jobs.history_busy()),
 					};
 					if result.is_err() {
 						let error = ui.layout.language.labels().context_error;
@@ -879,7 +879,7 @@ pub(super) fn run(
 					continue;
 				}
 				// 処理中のパスが変わらないよう改名を保留する
-				if msg.wParam == RENAME && jobs.busy() {
+				if msg.wParam == RENAME && file_job::Jobs::selection_busy(&ui) {
 					let message = ui.layout.language.labels().context_busy;
 					status::notice(&mut ui, message)?;
 					continue;
@@ -1068,7 +1068,7 @@ pub(super) fn run(
 							hex::open(&mut hex_editor, &mut ui)?;
 						}
 					// ジョブ実行中の改名には待機を案内する
-					} else if id == RENAME && jobs.busy() {
+					} else if id == RENAME && file_job::Jobs::selection_busy(&ui) {
 						let message = ui.layout.language.labels().context_busy;
 						status::notice(&mut ui, message)?;
 					} else {
